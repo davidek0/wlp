@@ -1,26 +1,24 @@
 %% D.E.
-function tx = tx(msg)
+function [xs, codeBook] = tx()
 
-    tx = 0;
-end
-
-%% Bits to symbols, 16-QAM
-
-function xmap = symbolmapping(k, M, msg)
-    arguments
-        k = 4;
-        M = 2^k;
-        msg = [0:M-1]';
-        
-    end
-
-    % Source: https://se.mathworks.com/help/comm/ug/symbol-mapping-examples.html
-    y = int2bit(msg, k,false);
-    symorder = "gray";
-    xmap = qammod(y,M,symorder, ...
-        InputType="bit", ...
-        PlotConstellation=true);
-
+    inputstream = src;
+    xs = inputstream;
+    codeBook = 0;
+    
+    cw = encode(xs(:), 15, 11);              % binary 0/1 codewords
+    
+    % Group 4 codeword bits -> integer 0..15
+    sym = bit2int(reshape(cw, 4, []).', k, 'msbfirst'); % k = 4
+    
+    xmap = qammod(sym, 2^k, "gray", ...
+        InputType="integer", UnitAveragePower=false);
+    
+    % Barker preamble
+    N_barkerrepeat = 2;
+    barkerCode = comm.BarkerCode(Length=13, ...
+        SamplesPerFrame=13*N_barkerrepeat);
+    
+    xs = [barkerCode(); xmap];     
 end
 
 %% Encoding, error correction, Barker preamble construction

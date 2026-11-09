@@ -1,0 +1,25 @@
+%% D.E.
+
+function zs = rx(ys, M, b)
+arguments
+    ys;
+    M = 16;
+    b = comm.BarkerCode(Length=13, SamplesPerFrame=13*2);
+end
+   %% Run clock recovery, channel decoding, matched filtering and decoding
+
+   nP = numel(b);
+
+   ys = qamdemod(ys, M);
+
+
+   % We use Barker-13 for frame sync
+    ys = decode(ys, 15, 11);
+    frameStart = strfind(ys, b);
+    if isempty(frameStart)
+        zs = [];
+        return;
+    end
+    zs = ys(frameStart(1):end);
+
+end

@@ -8,22 +8,23 @@
 
 %% Gen syms
 % From src.m, run src()
-[txSymbols, sourceData] = src();
+sourceData = src();
 
 
 %% Encode symbols and transmit through the channel
-[txSignal, txState] = tx(txSymbols, sourceData);
+[txSignal, txState] = tx();
 
 
 %% Propagate through (synthetic) channel
-[rxSignal, channelState] = ch(txSignal, txState);
+[rxSignal, pathGains, channelState] = ch(txSignal);
+channelState.pathGains = pathGains;
 
 
 %% Clock recovery, downsampling, rx stuff
-[rxSymbols, rxState] = rx(rxSignal, channelState);
-decodedData = rxState.decodedData;
+[rxSymbols, rxState] = rx(rxSignal, false);
+decodedData = rxState.decoded;
 
 %% Viz
 % Launch visualization dashboard with transmitted and decoded data
-viz(txSymbols, rxSymbols, sourceData, decodedData, txState, channelState, rxState);
-
+% (constellation/EVM plots take the actual QAM symbols, not the bit streams)
+viz(txState.txSymbols, rxState.symsEq, sourceData, decodedData, txState, channelState, rxState);

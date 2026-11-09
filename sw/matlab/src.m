@@ -77,7 +77,7 @@ function imgBitsPadded = src()
     
     
     % Convert bytes to bits
-    imgBits = reshape(de2bi(imgBytes, 8, 'left-msb')', [], 1); % Column vector
+    imgBits = reshape(int2bit(imgBytes, 8, true)', [], 1); % Column vector
     
     % Pad bits to be a multiple of 144
     padLength = mod(144 - mod(length(imgBits), 144), 144);
