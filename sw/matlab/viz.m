@@ -3,7 +3,8 @@
 % Dashboard mode (as called from main.m):
 %   viz(txSymbols, rxSymbols, sourceData, decodedData, txState, channelState, rxState)
 %       Opens one figure per plot: waveform, spectrum, constellation
-%       (before/after channel), eye diagram, bit errors, channel, EVM, summary.
+%       (before/after channel), eye diagram, bit errors, image comparison,
+%       channel, EVM, summary.
 %
 % Individual plots (each one is a separate local function below; reachable
 % through the dispatcher as well):
@@ -12,6 +13,7 @@
 %   viz('constellation', txSyms, rxSyms, k)   % k = bits/symbol, default 4
 %   viz('eye',           sig, sps, label)
 %   viz('bits',          sourceBits, decodedBits)
+%   viz('image',         sourceBits, decodedBits)  % input jpeg vs reconstructed output.jpeg
 %   viz('evm',           txSyms, rxSyms, k)
 %   viz('channel',       channelState, pathGains)
 %   viz('summary',       txSymbols, rxSymbols, sourceData, decodedData, ...)
@@ -37,6 +39,7 @@ function viz(varargin)
             case 'constellation', safeCall(@plotConstellation, args);
             case 'eye',           safeCall(@plotEye, args);
             case 'bits',          safeCall(@plotBits, args);
+            case 'image',         safeCall(@plotImageCompare, args);
             case 'evm',           safeCall(@plotEvm, args);
             case 'channel',       safeCall(@plotChannel, args);
             case 'summary',       safeCall(@plotSummary, args);
@@ -44,7 +47,7 @@ function viz(varargin)
             otherwise
                 error('viz:unknownPlot', ...
                     ['Unknown plot "%s". Use one of: waveform, spectrum, ', ...
-                     'constellation, eye, bits, evm, channel, summary, all.'], name);
+                     'constellation, eye, bits, image, evm, channel, summary, all.'], name);
         end
         return;
     end
@@ -89,6 +92,7 @@ function runDashboard(txSymbols, rxSymbols, sourceData, decodedData, txState, ch
     if ~isempty(rxSig), safeCall(@plotEye, {rxSig, sps, 'RX'}); end
     if ~isempty(txSig), safeCall(@plotEye, {txSig, sps, 'TX'}); end
     safeCall(@plotBits,          {sourceData, decodedData});
+    safeCall(@plotImageCompare,  {sourceData, decodedData});
     safeCall(@plotChannel,       {channelState, pathGains});
     safeCall(@plotEvm,           {txSymbols, rxSymbols, 4});
     safeCall(@plotSummary,       {txSymbols, rxSymbols, sourceData, decodedData, txState, channelState, rxState});
@@ -244,6 +248,48 @@ function plotBits(sourceBits, decodedBits)
     grid on; xlabel('Bit index'); ylabel('Bit');
     title(sprintf('First %d of %d bits, BER = %.4f (%d errors)', nShow, n, ber, nErr));
     legend('Location', 'best');
+end
+
+%% Image: rebuild the output JPEG from the decoded bits, save it, compare with input
+
+function plotImageCompare(sourceBits, decodedBits)
+    if nargin < 1, sourceBits = []; end
+    if nargin < 2, decodedBits = []; end
+    if isempty(sourceBits) || isempty(decodedBits), return; end
+
+    % Original image bytes (the file src.m reads) give the true bit count,
+    % so padding added by src/tx can be trimmed off the decoded stream
+    srcFile = which('src');
+    if isempty(srcFile), srcFile = fullfile(pwd, 'src.m'); end
+    scriptDir = fileparts(srcFile);
+    inPath = fullfile(scriptDir, 'assets', 'input.jpeg');
+    if ~isfile(inPath), return; end
+    fid = fopen(inPath, 'rb');  imgBytes = fread(fid, inf, 'uint8');  fclose(fid);
+    nBits = 8 * numel(imgBytes);
+
+    % Bits -> bytes: inverse of int2bit(imgBytes, 8, true) in src.m
+    rx = double(decodedBits(:));
+    nBytes = floor(min(nBits, numel(rx)) / 8);
+    if nBytes < 1, return; end
+    outBytes = uint8(bit2int(reshape(rx(1:nBytes*8), 8, []), 8, true))';
+
+    outPath = fullfile(scriptDir, 'output.jpeg');
+    fid = fopen(outPath, 'wb');  fwrite(fid, outBytes, 'uint8');  fclose(fid);
+
+    nErr = sum(outBytes(:) ~= imgBytes(1:nBytes));
+
+    getFig('Image (input vs reconstructed)');
+    subplot(1, 2, 1);
+    imshow(imread(inPath));
+    title(sprintf('input: input.jpeg (%d bytes)', numel(imgBytes)));
+    subplot(1, 2, 2);
+    try
+        imshow(imread(outPath));
+        title(sprintf('reconstructed: output.jpeg (%d/%d byte errors)', nErr, nBytes));
+    catch
+        axis off;
+        title(sprintf('output.jpeg written (%d/%d byte errors, not decodable)', nErr, nBytes));
+    end
 end
 
 %% Channel: path-gain time series + distribution + info struct dump
