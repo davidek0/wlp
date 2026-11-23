@@ -91,7 +91,7 @@ function rx = start_usrp_rx(Platform, IPAddress, CenterFrequency, ...
 
     arguments
         Platform = 'N200/N210/USRP2'
-        IPAddress = '192.168.10.5'
+        IPAddress = '192.168.10.10'
         CenterFrequency = 2.4e9        % Hz - set the real carrier, not 1000
         EnableBurstMode = true
         NumFramesInBurst = 1
@@ -108,10 +108,29 @@ function rx = start_usrp_rx(Platform, IPAddress, CenterFrequency, ...
         'EnableBurstMode', EnableBurstMode, ...
         'NumFramesInBurst', NumFramesInBurst, ...
         'DecimationFactor', DecimationFactor, ...
-        'SamplesPerFrame', SamplesPerFrame, ...
+        'SamplesPerFrame', SamplesPerFrame, ...     % Number of samples per frame of the output signal, specified as a positive integer. A 16-bit I/Q sample requires 4 bytes
         'MasterClockRate', MasterClockRate, ...
-        'TransportDataType', TransportDataType);
+        'TransportDataType', TransportDataType);    % The default transport data type assigns the first 16 bits to the in-phase (I) component and the remaining16 bits to the quadrature (Q) component, resulting in 32 bits for each complex sample of transport data.
 end
+
+%{
+Object Functions
+To use an object function, specify the System object as the first input argument. For example, to release system resources of a System object named obj, use this syntax:
+
+release(obj)
+
+Specific to comm.SDRuReceiver:
+info	- Current USRP radio settings
+gpsLockedStatus	- Lock status of GPSDO to GPS constellation
+referenceLockedStatus	- Lock status of USRP radio to 10 MHz clock signal
+capture -	Capture RF data using SDRu receiver
+getRadioTime -	Get current USRP radio time
+
+Common to All System Objects
+step -	Run System object algorithm
+release -	Release resources and allow changes to System object property values and input characteristics
+reset -	Reset internal states of System object
+%}
 
 
 function tx = start_usrp_tx(Platform, IPAddress, CenterFrequency, ...
@@ -120,13 +139,13 @@ function tx = start_usrp_tx(Platform, IPAddress, CenterFrequency, ...
 
     arguments
         Platform = 'N200/N210/USRP2'
-        IPAddress = '192.168.10.6'
-        CenterFrequency = 2.4e9        % Hz - must match the RX USRP
+        IPAddress = '192.168.10.12'
+        CenterFrequency = 2.4e9         % Hz - must match the RX USRP
         EnableBurstMode = true
         NumFramesInBurst = 1
-        InterpolationFactor = 8        % host rate = MCR/8
+        InterpolationFactor = 8         % host rate = MCR/8; Even integer from 4 to 128 is OK.
         MasterClockRate = 100e6
-        TransportDataType = 'int16'
+        TransportDataType = 'int16'     % The default transport data type assigns the first 16 bits to the in-phase (I) component and the remaining 16 bits to the quadrature (Q) component, resulting in 32 bits for each complex sample of transport data.
     end
 
     tx = comm.SDRuTransmitter(...
@@ -146,11 +165,11 @@ end
 
 function hw_tx_frame(txObj, frame)
     frame = frame(:);
-    if numel(frame) ~= txObj.SamplesPerFrame
-        error('hw_control:frameSize', ...
-            'frame has %d samples but the USRP expects SamplesPerFrame = %d', ...
-            numel(frame), txObj.SamplesPerFrame);
-    end
+    % if numel(frame) ~= txObj.SamplesPerFrame
+    %     error('hw_control:frameSize', ...
+    %         'frame has %d samples but the USRP expects SamplesPerFrame = %d', ...
+    %         numel(frame), txObj.SamplesPerFrame);
+    % end
     if max(abs(frame)) > 1
         warning('hw_control:clipping', 'frame amplitude exceeds int16 full scale, clipping');
         frame = frame / max(abs(frame));
