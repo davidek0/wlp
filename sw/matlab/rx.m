@@ -101,13 +101,29 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs)
         'decoded',   zs);
 
     %% Debug graphs (only when asked; the viz.m dashboard in main.m is untouched)
+    %    Reuse one named figure per plot (find-or-create, like viz.m's getFig) -
+    %    a bare figure('Name',...) would spawn a NEW figure every frame and
+    %    bury the constellation under a stack of sync plots.
     if debug
-        figure('Name', 'rx frame sync');
+        fig = getNamedFig('rx frame sync');
         plot(abs(c)); hold on; grid on;
         yline(0.5*sum(abs(p).^2), 'r--', 'threshold');
         xline(i0, 'g', sprintf('i0=%d', i0));
         title('Preshaped-preamble correlation'); xlabel('sample index'); ylabel('|corr|');
         rxViz(rxState, k);
+    end
+end
+
+%% Find-or-create a named figure and bring it to front (mirrors viz.m's getFig)
+
+function fig = getNamedFig(name)
+    fig = findobj('Type', 'figure', 'Name', name);
+    if isempty(fig)
+        fig = figure('Name', name, 'NumberTitle', 'off');
+    else
+        fig = fig(1);
+        figure(fig);
+        clf(fig);
     end
 end
 
@@ -120,7 +136,12 @@ function [b, p, h] = preamble(barkerCode, sps, beta, span)
     p = upfirdn(b, h, sps) * sqrt(sps); p = p(:);
 end
 
-%% Frame sync: first correlation window clearing the threshold, argmax fallback
+%% Frame sync: first correlation window clearing the threshold, argmax fallback.
+%  The first threshold crossing is the RISING EDGE of the correlation peak; when
+%  the frame starts mid-buffer (unsynchronized burst capture) that can be up to
+%  numel(p) samples before the true peak, which shifts the whole decimation grid
+%  by a constant offset and smears every symbol (ISI blob). So after the first
+%  crossing, take the PEAK of the first cleared cluster instead.
 
 function [i0, c, hit] = frameSync(ys, p)
     c   = conv(ys, flip(conj(p)), 'valid');
@@ -128,7 +149,9 @@ function [i0, c, hit] = frameSync(ys, p)
     if isempty(hit)
         [~, i0] = max(abs(c));
     else
-        i0 = hit;
+        last = min(hit + numel(p), numel(c));
+        [~, pk] = max(abs(c(hit:last)));
+        i0 = hit + pk - 1;
     end
 end
 
