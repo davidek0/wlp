@@ -1,0 +1,124 @@
+# HW lab instructions — USRP tx/rx control loops
+
+Two-file hardware link: `tx_hw_control_loop.m` runs on the TX host, `rx_hw_control_loop.m`
+on the RX host. Each builds its own `comm.SDRu*` object directly (course-example style)
+and loops. `hw_control.m` is scaffolding only (scope control + reference USRP wrapper for
+simulations) — the loops do **not** use it.
+
+## 0. Requirements
+
+- MATLAB with **Communications Toolbox** and the **Communications Toolbox Support
+  Package for USRP Radio** (provides `comm.SDRuTransmitter` / `comm.SDRuReceiver`).
+  Check with `which comm.SDRuTransmitter` — if empty, install the support package.
+- Both hosts: same checkout of this repo (same `assets/input.jpeg` — see §4).
+- Run everything from `sw/matlab` (or `addpath` it).
+
+## 1. Hardware hookup
+
+| Item | TX USRP | RX USRP |
+|---|---|---|
+| IP | `192.168.10.6` | `192.168.10.5` |
+| Platform | `N200/N210/USRP2` | same |
+| MasterClockRate | `100e6` (GbE max, fixed) | `100e6` |
+| CenterFrequency | `0` (baseband) | `0` — **must match TX** |
+| Interp/Decim factor | 10 → host rate 10 MHz | 10 → host rate 10 MHz |
+| SamplesPerFrame | 646705 (= `numel(wtx)`) | 646705 |
+| Transport | `int16`, burst mode, 1 frame/`step()` | same |
+
+- Host Ethernet adapters on subnet `192.168.10.0/24` (e.g. PC at `192.168.10.1`,
+  netmask `255.255.255.0`), GbE cable to each USRP.
+- IQ over cables: **TX I-out → RX I-in, TX Q-out → RX Q-in** (one cable per branch,
+  matched lengths). Swapped I/Q shows up as a mirrored constellation (see §5).
+- CenterFrequency 0 = baseband, as the upconvert PCB expects. The card's safe range is
+  low (errors above ~30 MHz); the RF carrier comes from the PCB, not the SDRu.
+  If 0 is ever rejected, use a small identical IF (e.g. `1e6`) on **both** sides.
+- At zero IF expect an LO-leakage DC spike at 0 Hz in the spectrum — normal; see §5.
+
+## 2. Pre-lab check (no hardware)
+
+```matlab
+main    % baseband e2e through ch(): src -> tx -> ch -> rx -> viz dashboard
+```
+
+Expect the link summary BER = 0 (noiseless / high SNR). If this fails, fix the sim first.
+
+Optional radio smoke test: `course-material/Tx_Rx_Example.m` (professor's tone demo).
+Minimal adjustments if it errors: add `'SamplesPerFrame', N` to the **TX** object too,
+and set both CenterFrequencies equal (his `0`/`1000` mismatch is a placeholder).
+
+## 3. Running the loops
+
+RX host (start it first — `step()` blocks until samples arrive):
+
+```matlab
+rx_hw_control_loop()                                  % defaults: IP .5, fc 0, loop forever
+rx_hw_control_loop('maxFrames', 20, 'debug', true)    % options are 'Name',value pairs
+```
+
+TX host:
+
+```matlab
+tx_hw_control_loop()
+tx_hw_control_loop('maxFrames', 20, 'debug', true)
+```
+
+Options (both files): `IPAddress`, `CenterFrequency`, `MasterClockRate`, `maxFrames`
+(`inf` = until Ctrl+C), `debug`. Ctrl+C is safe — `onCleanup` releases the radio.
+
+Expected TX output:
+
+```
+tx loop: frame = 646705 samples @ 10.0 MHz host rate (interp=10), Rs = 1.25 MHz
+tx loop: sent frame 1 (646705 samples)
+...
+```
+
+Expected RX output per frame (BER should be ~0 in cable loopback):
+
+```
+rx loop: frame 1, sync @ sample 1, CFO = +0.0 Hz, decoded 237046 bits, BER = 0.000e+00
+```
+
+## 4. Link parameters (for reference / sanity checks)
+
+| Parameter | Value |
+|---|---|
+| Payload | `assets/input.jpeg` → 237,024 bits |
+| Frame | Barker-13×2 + 80,805 16-QAM symbols → 646,705 samples ≈ 64.7 ms @ 10 MHz |
+| Symbol rate Rs | 1.25 MHz (sps = 8), shaped BW ≈ Rs·(1+β) ≈ 1.7 MHz |
+| Hamming | (15,11), padMsg = 4 zero bits stripped after decode |
+| Both hosts must derive the same frame length | they each run `tx(src())` locally — keep the repo/assets identical on both hosts |
+
+## 5. Debugging
+
+Set `debug=true` on the loops. RX then logs per stage and pops figures:
+
+```
+rx sync: i0=1, threshold hit=1, corr peak=...        % frame-sync correlation plot
+rx cfo coarse: +.... Hz / rx cfo fine 1: ... Hz       % CFO correction stages
+rx gain: |g|=..., phase=... deg                       % preamble-based channel estimate
+rx demod: 80812 syms, EVM=...%, decoded ... bits      % + constellation & EVM plots
+```
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| `comm.SDRuTransmitter` unresolved | support package not installed | install USRP support package |
+| Connection error/timeout at object creation or first `step()` | wrong IP, NIC not on `192.168.10.0/24`, radio held by another session, firewall | check IP/NIC, `release` old objects, close other MATLAB sessions |
+| `frame has N samples but SamplesPerFrame = M` | code/assets differ between hosts | sync the repo on both hosts (frame length comes from `src()`) |
+| `NO SYNC` / `frameFound=0` | frame shorter than preamble — RX never got a full frame | check TX is actually looping; check decimation matches (host rate 10 MHz) |
+| sync lands mid-buffer, `threshold hit=0` | weak signal or straddled buffer | check I/Q cables & amplitude; if `sync @ sample` is near the buffer end, the buffer straddled two TX frames — the next frame is clean (or increase the `pause(0.1)` in the TX loop) |
+| sync OK, BER ≈ 0.5, constellation mirrored | I/Q cables swapped | swap I and Q cables (or the constellation is mirrored — BER stays high until fixed) |
+| sync OK, BER ≈ 0.5, constellation rotated | CFO beyond correction, or constant phase not absorbed | check `CFO = ... Hz` printout; at baseband fc=0 this should be ~0; sync itself only tolerates ≲ ±5 kHz CFO |
+| DC spike at 0 Hz, slight constellation offset | LO leakage at zero IF (normal) | can subtract DC after capture: `ys = ys - mean(ys);` |
+| BER small but nonzero | noise/amplitude | check EVM% in debug; TX clipping warning is expected (peak ≈ 2.0 scaled to int16 full scale) — harmless, gain is estimated at RX |
+| Spectrum squashed/stretched | interp/decim ≠ 10 (host rate ≠ 10 MHz) | loops set this from `txState.fs`; don't override |
+
+## 6. File map
+
+- `tx.m` / `rx.m` — baseband pipeline (modularized; `debug=true` for logs/graphs)
+- `tx_hw_control_loop.m` / `rx_hw_control_loop.m` — the hardware loops (one per host)
+- `main.m` — baseband e2e sim (`src → tx → ch → rx → viz`)
+- `ch.m` — synthetic channel (sim only; not representative of the real USRP link)
+- `src.m`, `source_enc.m`, `viz.m` — bit source, (unused) source coding, plotting
+- `hw_control.m` — scaffolding: oscilloscope + reference USRP wrapper; not used by the loops
+- `course-material/Tx_Rx_Example.m` — professor's original USRP tone demo

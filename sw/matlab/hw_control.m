@@ -1,5 +1,11 @@
 % hw_control - steer the lab equipment (USRPs + oscilloscope) from MATLAB.
 %
+% NOTE: the hardware control loops (tx_hw_control_loop.m / rx_hw_control_loop.m,
+% one per demo host) now construct comm.SDRuTransmitter/Receiver DIRECTLY,
+% course-example style - they no longer route through this file. Keep this file
+% as scaffolding: oscilloscope control plus a reference USRP wrapper for
+% simulations/loopback on a single host.
+%
 % Everything in this file is a function definition: nothing executes when the
 % file is loaded. Call the functions from main.m or the command window.
 %
@@ -91,7 +97,7 @@ function rx = start_usrp_rx(Platform, IPAddress, CenterFrequency, ...
 
     arguments
         Platform = 'N200/N210/USRP2'
-        IPAddress = '192.168.10.5'
+        IPAddress = '192.168.10.10'
         CenterFrequency = 2.4e9        % Hz - set the real carrier, not 1000
         EnableBurstMode = true
         NumFramesInBurst = 1
@@ -120,7 +126,7 @@ function tx = start_usrp_tx(Platform, IPAddress, CenterFrequency, ...
 
     arguments
         Platform = 'N200/N210/USRP2'
-        IPAddress = '192.168.10.6'
+        IPAddress = '192.168.10.12'
         CenterFrequency = 2.4e9        % Hz - must match the RX USRP
         EnableBurstMode = true
         NumFramesInBurst = 1
