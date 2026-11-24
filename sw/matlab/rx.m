@@ -14,7 +14,7 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs)
     % Barker-13 x2 chips, shaped by the same RRC pulse the payload rides on,
     % so the sync correlator sees the preamble as actually transmitted.
     barkerCode = comm.BarkerCode(Length=13, SamplesPerFrame=13*2);
-    [b, p, h] = preamble(barkerCode, sps, beta, span);
+    [b, p, h] = preamble(barkerCode, sps, beta, span); % Note: b is unchanged in preamble fnc (just sent back to us).
     nP = numel(b);
     k  = log2(M);
 
@@ -116,7 +116,8 @@ end
 function [b, p, h] = preamble(barkerCode, sps, beta, span)
     b = barkerCode();  b = b(:);                            % ±1 chips, symbol rate
     h = rcosdesign(beta, span, sps);  h = h(:);             % RRC pulse, same as tx
-    p = conv(upsample(b, sps), h) * sqrt(sps);  p = p(:);   % preamble as actually transmitted
+    % p = conv(upsample(b, sps), h) * sqrt(sps);  p = p(:);   % preamble as actually transmitted
+    p = upfirdn(b, h, sps) * sqrt(sps); p = p(:);
 end
 
 %% Frame sync: first correlation window clearing the threshold, argmax fallback
@@ -145,11 +146,11 @@ end
 %  first nScore payload symbols, then derotate the whole frame per sample.
 
 function [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs)
-    nRep   = numel(b) / 2;                                  % 13
-    pre    = z(i0 + span*sps + (0:2*nRep-1)*sps);           % MF'd preamble chips
+    nRep   = numel(b) / 2;                                  % 13 % TODO: remove hardcoded 2 so we can send more repeated frames if we want.
+    pre    = z(i0 + span*sps + (0:2*nRep-1)*sps);           % MF'd preamble chips; Why (i0 + span*sps)(2*nrep-1)*sps
     c1     = b(1:nRep)'        * pre(1:nRep);               % half 1 vs b13
     c2     = b(nRep+1:2*nRep)' * pre(nRep+1:2*nRep);         % half 2 vs b13
-    f0     = round(angle(c2 * conj(c1)) / (2*pi*nRep*sps) * fs);  % preamble estimate, Hz
+    f0     = round(angle(c2 * conj(c1)) / (2*pi*nRep*sps) * fs);  % preamble estimate, Hz %TODO: understand...
     nScore = min(1024, floor((numel(z) - off + 1) / sps));  % symbols used for scoring
     seg    = z(1 : off + nScore*sps);                       % prefix covering them
     bestEVM = inf;  fHz = f0;
