@@ -51,10 +51,21 @@ function rx_hw_control_loop(varargin)
 
     %% Listen loop: one step() call captures exactly one frame
     k = 0;
+    % k = 1;
     while k < p.maxFrames
         ys = double(step(rxObj)) / 2^15;   % int16 full scale is 2^15
         [zs, rxState] = rx(ys, p.debug, 16, txState.sps, txState.beta, txState.span, txState.fs);
+        
         k = k + 1;
+        %%%
+        rxLog(k).ys = ys;
+        rxLog(k).rxState = rxState;
+        rxLog(k).zs = zs;
+        assignin('base', "rxLog", rxLog);
+        assignin('base', 'txState', txState);
+        assignin('base', 'refBits', refBits);
+        assignin('base', 'wtxRef', wtxRef)
+        %%%
         if ~rxState.frameFound
             fprintf('rx loop: frame %d, NO SYNC (frame too short: %d samples)\n', k, numel(ys));
             continue;
@@ -69,6 +80,85 @@ function rx_hw_control_loop(varargin)
             k, rxState.frameStart, rxState.freqOffset, numel(zs), ber);
     end
     fprintf('rx loop: done, %d frames received\n', k);
+
+    function rx_hw_control_loop(varargin)
+        p = nvPairs(struct( ...
+            'IPAddress',       '192.168.10.10', ...
+            'CenterFrequency', 0, ...
+            'MasterClockRate', 100e6, ...
+            'maxFrames',       inf, ...
+            'debug',           true), varargin);
+
+        %% Reference frame: run the tx pipeline locally (no hardware) to size the
+        %% capture and to get the sync parameters (sps/beta/span) + padMsg.
+        [wtxRef, txState] = tx(src(), 10e6, 16, false);
+        frameLen = numel(wtxRef);
+        decim = round(p.MasterClockRate / txState.fs);
+        refBits = src();
+        refBits = refBits(:);
+
+        txSymbols = [];
+        if isstruct(txState) && isfield(txState, 'txSymbols')
+            txSymbols = txState.txSymbols;
+        end
+
+        lastDecodedBits = [];
+        lastRxSymbols = [];
+        lastRxState = struct();
+
+        fprintf('rx loop: expecting frames of %d samples @ %.1f MHz host rate (decim=%d)\n', ...
+            frameLen, txState.fs/1e6, decim);
+
+        %% Init the SDRuReceiver sized to exactly one frame
+        rxObj = comm.SDRuReceiver( ...
+            'Platform', 'N200/N210/USRP2', ...
+            'IPAddress', p.IPAddress, ...
+            'CenterFrequency', p.CenterFrequency, ...
+            'EnableBurstMode', true, ...
+            'NumFramesInBurst', 1, ...
+            'DecimationFactor', decim, ...
+            'SamplesPerFrame', frameLen, ...
+            'MasterClockRate', p.MasterClockRate, ...
+            'TransportDataType', 'int16');
+        cleanup = onCleanup(@() release(rxObj));
+
+        %% Listen loop: one step() call captures exactly one frame
+        k = 0;
+        while k < p.maxFrames
+            ys = double(step(rxObj)) / 2^15;
+            [zs, rxState] = rx(ys, p.debug, 16, txState.sps, txState.beta, txState.span, txState.fs);
+            k = k + 1;
+
+            if ~rxState.frameFound
+                fprintf('rx loop: frame %d, NO SYNC (frame too short: %d samples)\n', k, numel(ys));
+                continue;
+            end
+
+            zs = zs(:);
+            if txState.padMsg > 0
+                zs = zs(1:end-txState.padMsg);
+            end
+
+            lastDecodedBits = zs;
+            lastRxState = rxState;
+            if isfield(rxState, 'symsEq')
+                lastRxSymbols = rxState.symsEq;
+            else
+                lastRxSymbols = [];
+            end
+
+            n = min(numel(zs), numel(refBits));
+            ber = mean(zs(1:n) ~= refBits(1:n));
+            fprintf('rx loop: frame %d, sync @ sample %d, CFO = %+.1f Hz, decoded %d bits, BER = %.3e\n', ...
+                k, rxState.frameStart, rxState.freqOffset, numel(zs), ber);
+        end
+
+        fprintf('rx loop: done, %d frames received\n', k);
+
+        if ~isempty(lastDecodedBits)
+            viz(txSymbols, lastRxSymbols, refBits, lastDecodedBits, txState, [], lastRxState);
+        end
+    end
 end
 
 % Fold classic 'Name',value pairs into a defaults struct (field names matched
