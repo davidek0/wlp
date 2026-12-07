@@ -22,7 +22,7 @@ simulations) — the loops do **not** use it.
 | MasterClockRate | `100e6` (GbE max, fixed) | `100e6` |
 | CenterFrequency | `0` (baseband) | `0` — **must match TX** |
 | Interp/Decim factor | 10 → host rate 10 MHz | 10 → host rate 10 MHz |
-| SamplesPerFrame | 646705 (= `numel(wtx)`) | 646705 |
+| SamplesPerFrame | `numel(wtx)` — 646,705 at M=16, 1,293,145 at M=4 (set automatically) | same |
 | Transport | `int16`, burst mode, 1 frame/`step()` | same |
 
 - Host Ethernet adapters on subnet `192.168.10.0/24` (e.g. PC at `192.168.10.1`,
@@ -41,6 +41,7 @@ main    % baseband e2e through ch(): src -> tx -> ch -> rx -> viz dashboard
 ```
 
 Expect the link summary BER = 0 (noiseless / high SNR). If this fails, fix the sim first.
+To simulate the robustness mode, set `M = 4` at the top of `main.m` before running.
 
 Optional radio smoke test: `course-material/Tx_Rx_Example.m` (professor's tone demo).
 Minimal adjustments if it errors: add `'SamplesPerFrame', N` to the **TX** object too,
@@ -48,30 +49,39 @@ and set both CenterFrequencies equal (his `0`/`1000` mismatch is a placeholder).
 
 ## 3. Running the loops
 
+Modulation order `M` (16-QAM default, `4` = QPSK for robustness) is an option on both
+loops. **Both hosts must pass the same M** — nothing signals it over the air, and each
+side sizes its frame from a locally rebuilt `tx()` pipeline. Both banners print the
+order at startup (`%d-QAM`), so a mismatch is visible immediately.
+
 RX host (start it first — `step()` blocks until samples arrive):
 
 ```matlab
-rx_hw_control_loop()                                  % defaults: IP .5, fc 0, loop forever
-rx_hw_control_loop('maxFrames', 20, 'debug', true)    % options are 'Name',value pairs
+rx_hw_control_loop()                                  % defaults: IP .5, fc 0, 16-QAM, loop forever
+rx_hw_control_loop('M', 4, 'maxFrames', 20, 'debug', true)    % QPSK, 20 frames
 ```
 
 TX host:
 
 ```matlab
 tx_hw_control_loop()
-tx_hw_control_loop('maxFrames', 20, 'debug', true)
+tx_hw_control_loop('M', 4, 'maxFrames', 20, 'debug', true)
 ```
 
-Options (both files): `IPAddress`, `CenterFrequency`, `MasterClockRate`, `maxFrames`
-(`inf` = until Ctrl+C), `debug`. Ctrl+C is safe — `onCleanup` releases the radio.
+Options (both files): `IPAddress`, `CenterFrequency`, `MasterClockRate`, `M`
+(QAM order, 16 or 4), `maxFrames` (`inf` = until Ctrl+C), `debug`. Ctrl+C is safe —
+`onCleanup` releases the radio.
 
 Expected TX output:
 
 ```
-tx loop: frame = 646705 samples @ 10.0 MHz host rate (interp=10), Rs = 1.25 MHz
+tx loop: frame = 646705 samples @ 10.0 MHz host rate (interp=10), 16-QAM, Rs = 1.25 MHz
 tx loop: sent frame 1 (646705 samples)
 ...
 ```
+
+(At QPSK the frame is ~2x longer: 1,293,145 samples, since the same payload needs
+twice the symbols — budget ~129 ms per frame.)
 
 Expected RX output per frame (BER should be ~0 in cable loopback):
 
@@ -84,10 +94,11 @@ rx loop: frame 1, sync @ sample 1, CFO = +0.0 Hz, decoded 237046 bits, BER = 0.0
 | Parameter | Value |
 |---|---|
 | Payload | `assets/input.jpeg` → 237,024 bits |
-| Frame | Barker-13×2 + 80,805 16-QAM symbols → 646,705 samples ≈ 64.7 ms @ 10 MHz |
+| Frame (M=16) | Barker-13×2 + 80,805 16-QAM symbols → 646,705 samples ≈ 64.7 ms @ 10 MHz |
+| Frame (M=4) | Barker-13×2 + 161,610 QPSK symbols → 1,293,145 samples ≈ 129.3 ms @ 10 MHz |
 | Symbol rate Rs | 1.25 MHz (sps = 8), shaped BW ≈ Rs·(1+β) ≈ 1.7 MHz |
 | Hamming | (15,11), padMsg = 4 zero bits stripped after decode |
-| Both hosts must derive the same frame length | they each run `tx(src())` locally — keep the repo/assets identical on both hosts |
+| Both hosts must derive the same frame length | they each run `tx(src())` locally — keep the repo/assets identical on both hosts, and pass the same `M` on both sides |
 
 ## 5. Debugging
 
@@ -108,6 +119,7 @@ rx demod: 80812 syms, EVM=...%, decoded ... bits      % + constellation & EVM pl
 | `NO SYNC` / `frameFound=0` | frame shorter than preamble — RX never got a full frame | check TX is actually looping; check decimation matches (host rate 10 MHz) |
 | sync lands mid-buffer, `threshold hit=0` | weak signal or straddled buffer | check I/Q cables & amplitude; if `sync @ sample` is near the buffer end, the buffer straddled two TX frames — the next frame is clean (or increase the `pause(0.1)` in the TX loop) |
 | sync OK, BER ≈ 0.5, constellation mirrored | I/Q cables swapped | swap I and Q cables (or the constellation is mirrored — BER stays high until fixed) |
+| sync OK, BER ≈ 0.5, startup banners show different `%d-QAM` | TX and RX launched with different `M` | relaunch both loops with the same `M` (frame length and demod grid both depend on it) |
 | sync OK, BER ≈ 0.5, constellation rotated | CFO beyond correction, or constant phase not absorbed | check `CFO = ... Hz` printout; at baseband fc=0 this should be ~0; sync itself only tolerates ≲ ±5 kHz CFO |
 | DC spike at 0 Hz, slight constellation offset | LO leakage at zero IF (normal) | can subtract DC after capture: `ys = ys - mean(ys);` |
 | BER small but nonzero | noise/amplitude | check EVM% in debug; TX clipping warning is expected (peak ≈ 2.0 scaled to int16 full scale) — harmless, gain is estimated at RX |
