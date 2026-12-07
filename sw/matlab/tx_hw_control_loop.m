@@ -7,9 +7,10 @@
 %
 % Run from sw/matlab on the TX host, e.g.:
 %   tx_hw_control_loop()
-%   tx_hw_control_loop('CenterFrequency', 0, 'maxFrames', 100, 'debug', true)
+%   tx_hw_control_loop('M', 4, 'maxFrames', 100, 'debug', true)   % QPSK
 % (options are classic 'Name',value pairs, parsed manually - arguments-block
 %  name matching does not apply to pairs typed at the command window)
+% M must match the RX host's M exactly (both sides print it at startup).
 %
 % HW interaction follows the course example (course-material/Tx_Rx_Example.m):
 %  - MasterClockRate 100e6 is fixed by the N210 over GbE ("do not change").
@@ -31,11 +32,12 @@ function tx_hw_control_loop(varargin)
         'IPAddress',       '192.168.10.12', ...   % TX USRP
         'CenterFrequency', 0, ...                % Hz - baseband; MUST match the RX USRP
         'MasterClockRate', 100e6, ...            % Hz, N210 max over GbE
+        'M',               16, ...                % QAM order: 16, or 4 (QPSK) for robustness
         'maxFrames',       inf, ...              % inf = loop until Ctrl+C
         'debug',           true), varargin);
 
-    %% Build the baseband frame: src -> Hamming(15,11) -> 16-QAM -> Barker -> RRC
-    [wtx, txState] = tx(src(), 10e6, 16, p.debug);
+    %% Build the baseband frame: src -> Hamming(15,11) -> M-QAM -> Barker -> RRC
+    [wtx, txState] = tx(src(), 10e6, p.M, p.debug);
     wtx = wtx(:);
     frameLen = numel(wtx);
     interp = round(p.MasterClockRate / txState.fs);   % host rate = MCR/interp = txState.fs
@@ -43,8 +45,8 @@ function tx_hw_control_loop(varargin)
         warning('tx loop: peak |wtx| = %.2f > 1, scaling to int16 full scale', max(abs(wtx)));
         wtx = wtx / max(abs(wtx));
     end
-    fprintf('tx loop: frame = %d samples @ %.1f MHz host rate (interp=%d), Rs = %.2f MHz\n', ...
-        frameLen, txState.fs/1e6, interp, txState.Rs/1e6);
+    fprintf('tx loop: frame = %d samples @ %.1f MHz host rate (interp=%d), %d-QAM, Rs = %.2f MHz\n', ...
+        frameLen, txState.fs/1e6, interp, p.M, txState.Rs/1e6);
 
     %% Init the SDRuTransmitter: course-example constructor + SamplesPerFrame
     txObj = comm.SDRuTransmitter( ...

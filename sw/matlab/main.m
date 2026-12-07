@@ -6,13 +6,16 @@
 % -> rx decodes
 % -> viz spins up a visualization dashboard
 
+%% Modulation: M-QAM order, 16 for throughput, 4 (QPSK) for robustness
+M = 16;
+
 %% Gen syms
 % From src.m, run src()
 sourceData = src();
 
 
 %% Encode symbols and transmit through the channel
-[txSignal, txState] = tx();
+[txSignal, txState] = tx(sourceData, 10e6, M, false);
 
 
 %% Propagate through (synthetic) channel
@@ -21,7 +24,7 @@ channelState.pathGains = pathGains;
 
 
 %% Clock recovery, downsampling, rx stuff
-[rxSymbols, rxState] = rx(rxSignal, false);
+[rxSymbols, rxState] = rx(rxSignal, false, M);
 decodedData = rxState.decoded;
 
 %% Viz

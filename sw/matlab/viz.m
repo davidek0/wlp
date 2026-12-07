@@ -86,15 +86,20 @@ function runDashboard(txSymbols, rxSymbols, sourceData, decodedData, txState, ch
 
     pathGains = digRaw(channelState, {'pathGains','gains','pathGain','h','cir'});
 
+    % Bits/symbol from the tx state's QAM order; fall back to 16-QAM when the
+    % state doesn't carry M (e.g. viz called without a txState).
+    k = round(log2(digParam(txState, {'M','modOrder'}, 16)));
+    if isempty(k) || k < 1, k = 4; end
+
     safeCall(@plotWaveform,      {txSig, rxSig, fs});
     safeCall(@plotSpectrum,      {txSig, rxSig, fs});
-    safeCall(@plotConstellation, {txSymbols, rxSymbols, 4});
+    safeCall(@plotConstellation, {txSymbols, rxSymbols, k});
     if ~isempty(rxSig), safeCall(@plotEye, {rxSig, sps, 'RX'}); end
     if ~isempty(txSig), safeCall(@plotEye, {txSig, sps, 'TX'}); end
     safeCall(@plotBits,          {sourceData, decodedData});
     safeCall(@plotImageCompare,  {sourceData, decodedData});
     safeCall(@plotChannel,       {channelState, pathGains});
-    safeCall(@plotEvm,           {txSymbols, rxSymbols, 4});
+    safeCall(@plotEvm,           {txSymbols, rxSymbols, k});
     safeCall(@plotSummary,       {txSymbols, rxSymbols, sourceData, decodedData, txState, channelState, rxState});
 end
 
