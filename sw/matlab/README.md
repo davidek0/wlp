@@ -105,22 +105,28 @@ rx loop: frame 1, sync @ sample 1, CFO = +0.0 Hz, decoded 237046 bits, BER = 0.0
 Set `debug=true` on the loops. RX then logs per stage and pops figures:
 
 ```
-rx sync: i0=1, threshold hit=1, corr peak=...        % frame-sync correlation plot
+rx sync: i0=1, score=0.970 (thresh=0.64)              % normalized preamble match, >= 0.64 = locked
 rx cfo coarse: +.... Hz / rx cfo fine 1: ... Hz       % CFO correction stages
 rx gain: |g|=..., phase=... deg                       % preamble-based channel estimate
 rx demod: 80812 syms, EVM=...%, decoded ... bits      % + constellation & EVM plots
 ```
+
+The sync score is gain-invariant (a fraction of preamble energy matched, [0,1]),
+so it does not depend on radio gain — a weak-but-clean preamble scores the same
+as a strong one. Calibrated on the real frame: payload-only captures top out at
+~0.59, pure noise at ~0.25, and a real preamble stays above ~0.67 up to 44 kHz of
+TX/RX LO offset.
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `comm.SDRuTransmitter` unresolved | support package not installed | install USRP support package |
 | Connection error/timeout at object creation or first `step()` | wrong IP, NIC not on `192.168.10.0/24`, radio held by another session, firewall | check IP/NIC, `release` old objects, close other MATLAB sessions |
 | `frame has N samples but SamplesPerFrame = M` | code/assets differ between hosts | sync the repo on both hosts (frame length comes from `src()`) |
-| `NO SYNC` / `frameFound=0` | frame shorter than preamble — RX never got a full frame | check TX is actually looping; check decimation matches (host rate 10 MHz) |
-| sync lands mid-buffer, `threshold hit=0` | weak signal or straddled buffer | check I/Q cables & amplitude; if `sync @ sample` is near the buffer end, the buffer straddled two TX frames — the next frame is clean (or increase the `pause(0.1)` in the TX loop) |
+| `NO SYNC` / `frameFound=0` | no window cleared the sync score (0.64). The printed score tells you which case: ~0.59 = payload-only capture (frame start outside the buffer — normal between TX bursts), ~0.25 or less = nothing arriving at all | nothing to fix for ~0.59 straddle captures (the next capture has the preamble); for low scores check TX is looping, raise TX/RX gains, shorten the link |
+| sync lands mid-buffer, `score` well below 0.64 | weak signal or straddled buffer | check I/Q cables & amplitude; if `sync @ sample` is near the buffer end, the buffer straddled two TX frames — the next frame is clean (or increase the `pause(0.1)` in the TX loop) |
 | sync OK, BER ≈ 0.5, constellation mirrored | I/Q cables swapped | swap I and Q cables (or the constellation is mirrored — BER stays high until fixed) |
 | sync OK, BER ≈ 0.5, startup banners show different `%d-QAM` | TX and RX launched with different `M` | relaunch both loops with the same `M` (frame length and demod grid both depend on it) |
-| sync OK, BER ≈ 0.5, constellation rotated | CFO beyond correction, or constant phase not absorbed | check `CFO = ... Hz` printout; at baseband fc=0 this should be ~0; sync itself only tolerates ≲ ±5 kHz CFO |
+| sync OK, BER ≈ 0.5, constellation rotated | CFO beyond correction, or constant phase not absorbed | check `CFO = ... Hz` printout; sync and CFO correction tolerate up to ~±44 kHz of TX/RX LO offset; beyond ±48 kHz the preamble-half spacing wraps the estimate — the RX spectrum shows the mismatch directly (bump offset from DC = LO offset), fix it at the PCBs |
 | DC spike at 0 Hz, slight constellation offset | LO leakage at zero IF (normal) | can subtract DC after capture: `ys = ys - mean(ys);` |
 | BER small but nonzero | noise/amplitude | check EVM% in debug; TX clipping warning is expected (peak ≈ 2.0 scaled to int16 full scale) — harmless, gain is estimated at RX |
 | Spectrum squashed/stretched | interp/decim ≠ 10 (host rate ≠ 10 MHz) | loops set this from `txState.fs`; don't override |

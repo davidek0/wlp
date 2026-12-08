@@ -13,29 +13,52 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs)
     %% Preamble + matched-filter construction (mirrors tx's rccUpsample)
     % Barker-13 x2 chips, shaped by the same RRC pulse the payload rides on,
     % so the sync correlator sees the preamble as actually transmitted.
+    % p1/p2 are the two shaped 13-chip halves (sync combines them noncoherently).
     barkerCode = comm.BarkerCode(Length=13, SamplesPerFrame=13*2);
-    [b, p, h] = preamble(barkerCode, sps, beta, span); % Note: b is unchanged in preamble fnc (just sent back to us).
+    [b, p, h, p1, p2] = preamble(barkerCode, sps, beta, span); % Note: b is unchanged in preamble fnc (just sent back to us).
     nP = numel(b);
     k  = log2(M);
 
     ys = ys(:);
 
-    %% 1) Frame sync at sample rate: correlate with the preshaped preamble.
-    %    conv(..., 'valid') index i is the start of the window ys(i : i+Lp-1).
-    %    The frame starts the packet, so take the FIRST window that clears a
-    %    threshold (plain argmax can lock onto a payload false peak); fall back
-    %    to argmax if nothing clears.
+    %% 1) Frame sync at sample rate: normalized, CFO-tolerant preamble match.
+    %    score(i) correlates the two Barker-13 halves of the window against
+    %    their own shaped templates, adds the magnitudes (noncoherent), and
+    %    divides by the window energy - so it is the fraction of preamble
+    %    energy that matched, gain-invariant, unlike the old absolute
+    %    0.5*sum(|p|^2) threshold that silently assumed a unity channel
+    %    (cable-only). Noncoherent halves also survive a TX/RX LO offset up
+    %    to ~1/(2*half length) (~48 kHz at fs=10 MHz, sps=8); a coherent
+    %    26-chip match collapses above ~24 kHz. NO argmax fallback: if no
+    %    window clears tau, there is no preamble worth decoding - NO SYNC is
+    %    a real outcome and the best score reports how far off the link is.
     Lp = numel(p);
+    tau = 0.64;   % calibrated on the real frame: worst false (payload-only
+                  % capture, any SNR) 0.594; true preamble >= 0.669 even at
+                  % 44 kHz CFO; pure noise 0.25. Above ~48 kHz CFO the coarse
+                  % CFO estimate wraps (half-spacing ambiguity) anyway.
     if numel(ys) < Lp
         if debug
             fprintf('rx sync: frame too short (%d < %d samples), no sync\n', numel(ys), Lp);
         end
-        zs = [];  rxState = struct('frameFound', false);  return;
+        zs = [];
+        rxState = struct('frameFound', false, 'syncScore', 0, 'syncScoreAt', 0, ...
+            'syncThresh', tau, 'decoded', []);
+        return;
     end
-    [i0, c, hit] = frameSync(ys, p);
-    if debug
-        fprintf('rx sync: i0=%d, threshold hit=%d, corr peak=%.1f (thresh=%.1f)\n', ...
-            i0, ~isempty(hit), max(abs(c)), 0.5*sum(abs(p).^2));
+    [i0, score, hit, syn] = frameSync(ys, p, p1, p2, tau);
+    if debug && hit
+        fprintf('rx sync: i0=%d, score=%.3f (thresh=%.2f)\n', i0, score(i0), tau);
+    end
+    if ~hit
+        if debug
+            fprintf('rx sync: NO SYNC - best score=%.3f @ sample %d (need %.2f)\n', ...
+                syn.best, syn.bestAt, tau);
+        end
+        zs = [];
+        rxState = struct('frameFound', false, 'syncScore', syn.best, ...
+            'syncScoreAt', syn.bestAt, 'syncThresh', tau, 'decoded', []);
+        return;
     end
 
     %% 2) RRC matched filter -> raised-cosine, ISI-free at symbol centers.
@@ -93,6 +116,8 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs)
         'sps',       sps, ...
         'frameFound', true, ...
         'frameStart', i0, ...              % sample index of preamble start
+        'syncScore',  score(i0), ...        % normalized preamble match at lock
+        'syncThresh', tau, ...
         'freqOffset', fHz, ...             % total CFO estimate (coarse + fine), Hz at host rate
         'gainEstimate', g, ...             % complex channel estimate from preamble
         'symsRaw',   z(off + (0:nSym-1)*sps), ...  % symbol-rate payload, pre-equalization
@@ -106,10 +131,10 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs)
     %    bury the constellation under a stack of sync plots.
     if debug
         fig = getNamedFig('rx frame sync');
-        plot(abs(c)); hold on; grid on;
-        yline(0.5*sum(abs(p).^2), 'r--', 'threshold');
+        plot(score); hold on; grid on;
+        yline(tau, 'r--', 'threshold');
         xline(i0, 'g', sprintf('i0=%d', i0));
-        title('Preshaped-preamble correlation'); xlabel('sample index'); ylabel('|corr|');
+        title('Normalized preamble match score'); xlabel('sample index'); ylabel('score');
         rxViz(rxState, k);
     end
 end
@@ -129,30 +154,47 @@ end
 
 %% Preamble chips + RRC filters, mirroring tx's construction
 
-function [b, p, h] = preamble(barkerCode, sps, beta, span)
+function [b, p, h, p1, p2] = preamble(barkerCode, sps, beta, span)
     b = barkerCode();  b = b(:);                            % ±1 chips, symbol rate
     h = rcosdesign(beta, span, sps);  h = h(:);             % RRC pulse, same as tx
     % p = conv(upsample(b, sps), h) * sqrt(sps);  p = p(:);   % preamble as actually transmitted
     p = upfirdn(b, h, sps) * sqrt(sps); p = p(:);
+    nRep = numel(b) / 2;                                    % the two 13-chip halves
+    p1 = upfirdn(b(1:nRep),       h, sps) * sqrt(sps); p1 = p1(:);
+    p2 = upfirdn(b(nRep+1:end),   h, sps) * sqrt(sps); p2 = p2(:);
 end
 
-%% Frame sync: first correlation window clearing the threshold, argmax fallback.
-%  The first threshold crossing is the RISING EDGE of the correlation peak; when
-%  the frame starts mid-buffer (unsynchronized burst capture) that can be up to
-%  numel(p) samples before the true peak, which shifts the whole decimation grid
-%  by a constant offset and smears every symbol (ISI blob). So after the first
-%  crossing, take the PEAK of the first cleared cluster instead.
+%% Frame sync: normalized, CFO-tolerant preamble detection. Candidate windows
+%  are scored by combining the two shaped Barker-13 halves noncoherently and
+%  normalizing by the window energy:
+%    score(i) = (|corr(ys(i:i+L1-1), p1)| + |corr(ys(i+nShift:i+Lp-1), p2)|)
+%               / sqrt(sum|ys(i:i+Lp-1)|^2 * (|p1|^2 + |p2|^2))
+%  The score is the fraction of preamble energy that matched, in [0,1],
+%  independent of receive gain. The first threshold crossing is the RISING
+%  EDGE of the peak (a frame starting mid-buffer crosses up to a preamble
+%  length early), so after the first crossing take the PEAK of the first
+%  cleared cluster. No argmax fallback - NO SYNC is returned instead, with
+%  the best score and its position so the caller can see how far off it was.
 
-function [i0, c, hit] = frameSync(ys, p)
-    c   = conv(ys, flip(conj(p)), 'valid');
-    hit = find(abs(c) >= 0.5 * sum(abs(p).^2), 1);
+function [i0, score, hit, syn] = frameSync(ys, p, p1, p2, tau)
+    nShift = numel(p) - numel(p1);            % half spacing, 13*sps samples
+    En     = sum(abs(p1).^2) + sum(abs(p2).^2);
+    c1 = conv(ys, flip(conj(p1)), 'valid');   % half 1 in window ys(i : i+L1-1)
+    c2 = conv(ys, flip(conj(p2)), 'valid');   % half 2 in window ys(i+nShift : i+numel(p)-1)
+    cE = [0; cumsum(abs(ys).^2)];            % prefix sums of |ys|^2
+    i  = (1:numel(ys) - numel(p) + 1)';      % candidate window starts
+    S  = abs(c1(i)) + abs(c2(i + nShift));    % noncoherent combine of the halves
+    score = S ./ sqrt((cE(i + numel(p)) - cE(i)) * En);
+    [best, bestAt] = max(score);
+    syn = struct('best', best, 'bestAt', bestAt);
+    hit = find(score >= tau, 1);
     if isempty(hit)
-        [~, i0] = max(abs(c));
-    else
-        last = min(hit + numel(p), numel(c));
-        [~, pk] = max(abs(c(hit:last)));
-        i0 = hit + pk - 1;
+        i0 = 0;  hit = false;  return;
     end
+    last = min(hit + numel(p), numel(score));
+    [~, pk] = max(score(hit:last));
+    i0 = hit + pk - 1;
+    hit = true;
 end
 
 %% RRC matched filter (full conv; symbol centers are read out later)

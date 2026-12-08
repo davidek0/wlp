@@ -69,7 +69,8 @@ function rx_hw_control_loop(varargin)
         assignin('base', 'wtxRef', wtxRef)
         %%%
         if ~rxState.frameFound
-            fprintf('rx loop: frame %d, NO SYNC (frame too short: %d samples)\n', k, numel(ys));
+            fprintf('rx loop: frame %d, NO SYNC (score %.3f < %.2f, %d samples)\n', ...
+                k, rxState.syncScore, rxState.syncThresh, numel(ys));
             continue;
         end
         zs = zs(:);
