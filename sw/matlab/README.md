@@ -117,6 +117,13 @@ as a strong one. Calibrated on the real frame: payload-only captures top out at
 ~0.59, pure noise at ~0.25, and a real preamble stays above ~0.67 up to 44 kHz of
 TX/RX LO offset.
 
+Debug figures (one named window each, refreshed per frame): frame-sync score
+against its threshold, constellation (equalized vs raw, ideal grid), EVM
+histogram + EVM over time, eye diagram of the equalized payload, and PSDs of the
+raw capture vs the matched-filtered payload. The PSD pair is the link-budget
+view: bump height over the noise floor, tone positions, and whether the
+~1.7 MHz shaped band survived the front end.
+
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `comm.SDRuTransmitter` unresolved | support package not installed | install USRP support package |

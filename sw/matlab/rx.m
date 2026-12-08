@@ -136,12 +136,16 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs)
     %    a bare figure('Name',...) would spawn a NEW figure every frame and
     %    bury the constellation under a stack of sync plots.
     if debug
-        fig = getNamedFig('rx frame sync');
+        getNamedFig('rx frame sync');
         plot(score); hold on; grid on;
         yline(tau, 'r--', 'threshold');
         xline(i0, 'g', sprintf('i0=%d', i0));
         title('Normalized preamble match score'); xlabel('sample index'); ylabel('score');
-        rxViz(rxState, k);
+        eqSig = z(off:end) / g;   % equalized, CFO-corrected payload waveform
+        viz('constellation', rxState.symsEq, rxState.symsRaw, k);
+        viz('evm',           rxState.symsEq, rxState.symsRaw, k);
+        viz('eye',           eqSig, sps, 'RX equalized payload');
+        viz('spectrum',      ys, eqSig, fs, 'capture', 'matched + equalized');
     end
 end
 
@@ -288,11 +292,4 @@ end
 
 function bits = sym2bits(sym, k)
     bits = reshape(int2bit(sym, k, true), [], 1);
-end
-
-%% Local plotting shim: maps rxState onto viz.m's dispatchers
-
-function rxViz(s, k)
-    viz('constellation', s.symsEq, s.symsRaw, k);   % equalized vs raw, ideal grid
-    viz('evm',          s.symsEq, s.symsRaw, k);
 end

@@ -9,7 +9,7 @@
 % Individual plots (each one is a separate local function below; reachable
 % through the dispatcher as well):
 %   viz('waveform',      txSig, rxSig, fs)
-%   viz('spectrum',      txSig, rxSig, fs)
+%   viz('spectrum',      txSig, rxSig, fs, txLabel, rxLabel)   % labels default to TX/RX
 %   viz('constellation', txSyms, rxSyms, k)   % k = bits/symbol, default 4
 %   viz('eye',           sig, sps, label)
 %   viz('bits',          sourceBits, decodedBits)
@@ -139,15 +139,17 @@ end
 
 %% Spectrum: peak-normalized PSD of TX and RX (manual Hann + fft, no SP toolbox)
 
-function plotSpectrum(txSig, rxSig, fs)
+function plotSpectrum(txSig, rxSig, fs, txLabel, rxLabel)
     if nargin < 1, txSig = []; end
     if nargin < 2, rxSig = []; end
     if nargin < 3 || isempty(fs) || ~isnumeric(fs) || fs <= 0, fs = 1; end
+    if nargin < 4 || isempty(txLabel), txLabel = 'TX'; end
+    if nargin < 5 || isempty(rxLabel), rxLabel = 'RX'; end
     if isempty(txSig) && isempty(rxSig), return; end
     getFig('Spectrum (PSD)');
     hold on; grid on;
-    plotPsd(txSig, fs, [0.1 0.4 0.9], 'TX');
-    plotPsd(rxSig, fs, [0.9 0.4 0.1], 'RX');
+    plotPsd(txSig, fs, [0.1 0.4 0.9], char(txLabel));
+    plotPsd(rxSig, fs, [0.9 0.4 0.1], char(rxLabel));
     if fs == 1, xlabel('Normalized frequency (cycles/sample)');
     else,       xlabel('Frequency (Hz)'); end
     ylabel('PSD (dB, peak-normalized)');
