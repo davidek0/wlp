@@ -20,6 +20,12 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs)
     k  = log2(M);
 
     ys = ys(:);
+    % Remove DC before anything else: LO leakage / ADC offset lands at 0 Hz at
+    % baseband and rides in EVERY sync window, inflating the energy that the
+    % normalized sync score divides by (measured: a DC tone ~9 dB above the
+    % signal crushes the score from ~0.97 to ~0.35 - looks like "no preamble").
+    % It would also bias the preamble gain estimate toward DC.
+    ys = ys - mean(ys);
 
     %% 1) Frame sync at sample rate: normalized, CFO-tolerant preamble match.
     %    score(i) correlates the two Barker-13 halves of the window against
