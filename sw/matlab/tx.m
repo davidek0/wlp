@@ -130,7 +130,7 @@ function [wtx, sps, beta, span] = rccUpsample(xs, sps, beta, span)
     h = rcosdesign(beta, span, sps);
     wtx = upfirdn(xs, h, sps); % Is adding sps here essentially "doubling up" bcs the h takes sps
     wtx = wtx / sqrt(mean(abs(wtx).^2));   % unit RMS; USRP gain sets power
-    wtx = wtx / 2^4;
+    wtx = wtx / 2^3.5;
     
     %%% Discarded
     % h    = rcosdesign(beta, span, sps); % comm toolbox
