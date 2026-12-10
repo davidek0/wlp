@@ -37,7 +37,7 @@ function tx_hw_control_loop(varargin)
         'debug',           true), varargin);
 
     %% Build the baseband frame: src -> Hamming(15,11) -> M-QAM -> Barker -> RRC
-    [wtx, txState] = tx(src(), 10e6, p.M, p.debug);
+    [wtx, txState] = tx(src(), 5e6, p.M, p.debug);
     wtx = wtx(:);
     frameLen = numel(wtx);
     interp = round(p.MasterClockRate / txState.fs);   % host rate = MCR/interp = txState.fs

@@ -4,10 +4,11 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs)
         ys;
         debug = false;                                     % true -> console logs + graphs
         M = 16;
-        sps  = 8;                                          % must match tx
-        beta = 0.35;                                       % RRC rolloff, must match tx
+        sps  = 10;        %changed                                  % must match tx
+        beta = 0.50;      %changed                                 % RRC rolloff, must match tx
         span = 8;                                          % RRC span in symbols, must match tx
-        fs   = 10e6;                                       % host sample rate (Hz); sets the Hz scale of freqOffset
+        % fs   = 10e6;                                       % host sample rate (Hz); sets the Hz scale of freqOffset
+        fs = 5e6;
     end
 
     %% Preamble + matched-filter construction (mirrors tx's rccUpsample)

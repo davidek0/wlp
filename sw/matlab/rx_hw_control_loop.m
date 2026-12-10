@@ -31,7 +31,7 @@ function rx_hw_control_loop(varargin)
 
     %% Reference frame: run the tx pipeline locally (no hardware) to size the
     %% capture and to get the sync parameters (sps/beta/span) + padMsg.
-    [wtxRef, txState] = tx(src(), 10e6, p.M, false);
+    [wtxRef, txState] = tx(src(), 5e6, p.M, false);
     frameLen = numel(wtxRef);
     decim = round(p.MasterClockRate / txState.fs);    % host rate = MCR/decim = txState.fs
     refBits = src();  refBits = refBits(:);

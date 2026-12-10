@@ -6,7 +6,8 @@ function [wtx, txState] = tx(xs, fs, M, debug)
         % We declare a 10 MHz double banded signal BW (10/2=5 MHz pos range)...
         % The max freq we measure is at half of fs...
         % --> set fs = 10 MHz
-        fs = 10e6;
+        % fs = 10e6;
+        fs = 5e6;
         M = 16;
         debug = false;
     end
@@ -55,7 +56,7 @@ function [wtx, txState] = tx(xs, fs, M, debug)
         disp(xs(end:barkerCode.Length+50))
     end
 
-    [wtx, sps, beta, span] = rccUpsample(xs);
+    [wtx, sps, beta, span] = rccUpsample(xs, 10, 0.50, 8);
     Rs = fs / sps; %  shaped signal occupies Rs·(1+β) = 1.25e6 × 1.35 ≈ 1.7 MHz total
 
     
@@ -122,8 +123,8 @@ end
 function [wtx, sps, beta, span] = rccUpsample(xs, sps, beta, span)
     arguments
         xs;
-        sps  = 8;                           % samples per symbol
-        beta = 0.35;                        % RRC rolloff factor
+        sps  = 10;        %changed                   % samples per symbol
+        beta = 0.50;      %changed                  % RRC rolloff factor
         span = 8;                           % RRC filter span, in symbols
     end
     h = rcosdesign(beta, span, sps);
