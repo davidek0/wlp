@@ -124,6 +124,16 @@ raw capture vs the matched-filtered payload. The PSD pair is the link-budget
 view: bump height over the noise floor, tone positions, and whether the
 ~1.7 MHz shaped band survived the front end.
 
+TX debug (`debug=true` on `tx_hw_control_loop`) prints the frame's PAPR (the
+average-power cost of int16 peak scaling), runs a **self-check**: the exact
+frame through the full `rx()` pipeline *before* the radio — score, CFO, BER
+against the source bits; if this fails the fault is in the frame, not the link.
+It also pops reference plots of the frame as sent (waveform, PSD, eye) —
+compare the TX PSD against the RX capture PSD: any energy visible on the RX side
+that is absent on the TX side was added by the RF chain. Per frame it logs
+`txLog` (frame #, wall clock, send time) to the base workspace, so the actual
+TX duty cycle can be checked against the RX capture timing.
+
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `comm.SDRuTransmitter` unresolved | support package not installed | install USRP support package |

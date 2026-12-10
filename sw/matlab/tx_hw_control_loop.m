@@ -11,6 +11,11 @@
 % (options are classic 'Name',value pairs, parsed manually - arguments-block
 %  name matching does not apply to pairs typed at the command window)
 % M must match the RX host's M exactly (both sides print it at startup).
+% debug=true additionally: a PAPR log, an offline self-check (the exact frame
+% run through the full rx() pipeline BEFORE the radio - if it fails, the fault
+% is in the frame, not the link), reference waveform/spectrum/eye plots of the
+% frame as sent, and a per-frame txLog in the base workspace (frame #, wall
+% clock, send time).
 %
 % HW interaction follows the course example (course-material/Tx_Rx_Example.m):
 %  - MasterClockRate 100e6 is fixed by the N210 over GbE ("do not change").
@@ -41,12 +46,39 @@ function tx_hw_control_loop(varargin)
     wtx = wtx(:);
     frameLen = numel(wtx);
     interp = round(p.MasterClockRate / txState.fs);   % host rate = MCR/interp = txState.fs
+    papr = max(abs(wtx)) / sqrt(mean(abs(wtx).^2));   % peak-to-average of the shaped frame
     if max(abs(wtx)) > 1   % RRC-shaped QAM peaks above unit RMS; int16 full scale is 1
         warning('tx loop: peak |wtx| = %.2f > 1, scaling to int16 full scale', max(abs(wtx)));
         wtx = wtx / max(abs(wtx));
     end
     fprintf('tx loop: frame = %d samples @ %.1f MHz host rate (interp=%d), %d-QAM, Rs = %.2f MHz\n', ...
         frameLen, txState.fs/1e6, interp, p.M, txState.Rs/1e6);
+    fprintf('tx loop: PAPR %.1f dB - int16 peak scaling holds average power this far below full scale\n', ...
+        20*log10(papr));
+
+    if p.debug
+        %% TX self-check: the exact frame about to be sent, through the full
+        %% RX pipeline with no radio. If this does not sync and decode, the
+        %% fault is in the frame, not the link. Plots = reference of what the
+        %% RX should see: compare against the RX debug PSD to find added junk.
+        refBits = src();  refBits = refBits(:);
+        [~, r] = rx(wtx, false, p.M, txState.sps, txState.beta, txState.span, txState.fs);
+        if r.frameFound
+            z = r.decoded;
+            if txState.padMsg > 0
+                z = z(1:end-txState.padMsg);   % strip the zero padding tx added in alignFrame
+            end
+            n = min(numel(z), numel(refBits));
+            fprintf('tx self-check: sync score %.3f, CFO %+.2f Hz, decoded BER %.2e over %d bits\n', ...
+                r.syncScore, r.freqOffset, mean(z(1:n) ~= refBits(1:n)), n);
+        else
+            fprintf('tx self-check: FAILED - the frame does not even sync offline (score %.3f)\n', ...
+                r.syncScore);
+        end
+        viz('waveform', wtx, [], txState.fs);            % time domain: Barker chips + payload
+        viz('spectrum', wtx, [], txState.fs, 'TX frame as sent', '');
+        viz('eye',      wtx, txState.sps, 'TX shaped frame');
+    end
 
     %% Init the SDRuTransmitter: course-example constructor + SamplesPerFrame
     txObj = comm.SDRuTransmitter( ...
@@ -62,11 +94,22 @@ function tx_hw_control_loop(varargin)
 
     %% Transmit loop: one step() call sends exactly one frame
     k = 0;
+    tLoop = tic;
     while k < p.maxFrames
+        tFrame = tic;
         step(txObj, wtx);
+        sendTime = toc(tFrame);
         k = k + 1;
         if p.debug
-            fprintf('tx loop: sent frame %d (%d samples)\n', k, frameLen);
+            % txLog lands in the base workspace for post-hoc analysis, same
+            % pattern as the RX loop's rxLog: frame #, wall clock, send time.
+            txLog(k).frame = k;
+            txLog(k).sentAt = datetime('now');
+            txLog(k).sendTime = sendTime;
+            txLog(k).frameLen = frameLen;
+            assignin('base', 'txLog', txLog);
+            fprintf('tx loop: sent frame %d (%d samples, send %.3f s, avg cycle %.3f s)\n', ...
+                k, frameLen, sendTime, toc(tLoop)/k);
         end
         pause(0.1);   % gap between bursts so the RX can re-lock per frame
     end
