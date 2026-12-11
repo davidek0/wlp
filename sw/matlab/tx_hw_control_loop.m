@@ -13,9 +13,8 @@
 % M must match the RX host's M exactly (both sides print it at startup).
 % debug=true additionally: a PAPR log, an offline self-check (the exact frame
 % run through the full rx() pipeline BEFORE the radio - if it fails, the fault
-% is in the frame, not the link), reference waveform/spectrum/eye plots of the
-% frame as sent, and a per-frame txLog in the base workspace (frame #, wall
-% clock, send time).
+% is in the frame, not the link), and a per-frame txLog in the base workspace
+% (frame #, wall clock, send time).
 %
 % HW interaction follows the course example (course-material/Tx_Rx_Example.m):
 %  - MasterClockRate 100e6 is fixed by the N210 over GbE ("do not change").
@@ -59,8 +58,7 @@ function tx_hw_control_loop(varargin)
     if p.debug
         %% TX self-check: the exact frame about to be sent, through the full
         %% RX pipeline with no radio. If this does not sync and decode, the
-        %% fault is in the frame, not the link. Plots = reference of what the
-        %% RX should see: compare against the RX debug PSD to find added junk.
+        %% fault is in the frame, not the link.
         refBits = src();  refBits = refBits(:);
         [~, r] = rx(wtx, false, p.M, txState.sps, txState.beta, txState.span, txState.fs);
         if r.frameFound
@@ -75,9 +73,6 @@ function tx_hw_control_loop(varargin)
             fprintf('tx self-check: FAILED - the frame does not even sync offline (score %.3f)\n', ...
                 r.syncScore);
         end
-        viz('waveform', wtx, [], txState.fs);            % time domain: Barker chips + payload
-        viz('spectrum', wtx, [], txState.fs, 'TX frame as sent', '');
-        viz('eye',      wtx, txState.sps, 'TX shaped frame');
     end
 
     %% Init the SDRuTransmitter: course-example constructor + SamplesPerFrame
