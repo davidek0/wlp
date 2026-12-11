@@ -31,6 +31,23 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq)
     % [bhp, ahp] = butter(2, 2*1000/fs, 'high'); 
     % ys = filtfilt(bhp, ahp, ys);
 
+    %% 0) Pilot pre-derotation for SYNC ONLY: the noncoherent Barker sync
+    %%    tolerates |CFO| < fs/(2*13*sps) (~19 kHz at fs=5 MHz, sps=10); beyond
+    %%    that its score collapses below tau and the frame is lost, even though
+    %%    the pilot measures the offset fine. Hunt the tone and derotate a COPY
+    %%    so frameSync sees a CFO-free signal (the pilot hunt itself is
+    %%    unambiguous up to ~MHz). The main path below still uses raw ys, so
+    %%    cfoCoarse applies the pilot offset exactly once.
+    fPilot = 0;
+    ysSync = ys;
+    if pilotFreq ~= 0
+        fPilot = cfoPilot(ys, pilotFreq, fs);
+        ysSync = derotatePerSample(ys, fPilot, fs);
+        if debug
+            fprintf('rx pilot: %+.1f Hz - sync runs on derotated copy\n', fPilot);
+        end
+    end
+
     %% 1) Frame sync at sample rate: normalized, CFO-tolerant preamble match.
     %    score(i) correlates the two Barker-13 halves of the window against
     %    their own shaped templates, adds the magnitudes (noncoherent), and
@@ -56,7 +73,7 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq)
             'syncThresh', tau, 'decoded', []);
         return;
     end
-    [i0, score, hit, syn] = frameSync(ys, p, p1, p2, tau);
+    [i0, score, hit, syn] = frameSync(ysSync, p, p1, p2, tau);
     if debug && hit
         fprintf('rx sync: i0=%d, score=%.3f (thresh=%.2f)\n', i0, score(i0), tau);
     end
@@ -96,10 +113,9 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq)
     %%    positive half of the PSD; offset = fMeas - pilotFreq. Fallback:
     %%    the Barker-halves estimate. Both are polished by the EVM grid.
     if pilotFreq ~= 0
-        % pilot gives the seed (unambiguous, tone is outside the signal band);
-        % the EVM grid in cfoCoarse polishes it to ~15 Hz before any demod.
-        fHz = cfoPilot(ys, pilotFreq, fs);
-        [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs, muf, fHz);
+        % seed from the pilot hunt in step 0; the EVM grid in cfoCoarse
+        % polishes it to ~15 Hz before any demod.
+        [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs, muf, fPilot);
     else
         % [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs);
         [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs, muf);   % + muf

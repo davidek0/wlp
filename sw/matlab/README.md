@@ -129,8 +129,11 @@ rx demod: 80812 syms, EVM=...%, decoded ... bits      % + constellation & EVM pl
 The sync score is gain-invariant (a fraction of preamble energy matched, [0,1]),
 so it does not depend on radio gain — a weak-but-clean preamble scores the same
 as a strong one. Calibrated on the real frame: payload-only captures top out at
-~0.59, pure noise at ~0.25, and a real preamble stays above ~0.67 up to the
-noncoherent-sync limit |CFO| < fs/(2·13·sps) ≈ 19 kHz at fs = 5 MHz, sps = 10.
+~0.59, pure noise at ~0.25, and a real preamble stays above ~0.67. With the pilot
+tone enabled (default), `rx()` hunts it and derotates the capture BEFORE frame
+sync, so sync is CFO-immune (verified to ±100 kHz); the raw noncoherent limit
+|CFO| < fs/(2·13·sps) = Rs/26 ≈ 19 kHz at fs = 5 MHz, sps = 10 applies only with the
+pilot disabled.
 
 Debug figures (one named window each, refreshed per frame): frame-sync score
 against its threshold, constellation (equalized vs raw, ideal grid), EVM
@@ -157,7 +160,7 @@ timing.
 | sync lands mid-buffer, `score` well below 0.64 | weak signal or straddled buffer | check I/Q cables & amplitude; if `sync @ sample` is near the buffer end, the buffer straddled two TX frames — the next frame is clean (or increase the `pause(0.1)` in the TX loop) |
 | sync OK, BER ≈ 0.5, constellation mirrored | I/Q cables swapped | swap I and Q cables (or the constellation is mirrored — BER stays high until fixed) |
 | sync OK, BER ≈ 0.5, startup banners show different `%d-QAM` | TX and RX launched with different `M` | relaunch both loops with the same `M` (frame length and demod grid both depend on it) |
-| sync OK, BER ≈ 0.5, constellation rotated | CFO beyond correction, or constant phase not absorbed | check the `CFO = ... Hz` printout; sync + CFO correction tolerate ~±19 kHz of LO offset at fs = 5 MHz, sps = 10 (beyond that sync itself fails, score < 0.64). The RX spectrum shows the offset directly: the signal bump shifts from DC and the 2 MHz pilot shifts with it — fix large offsets at the PCBs |
+| sync OK, BER ≈ 0.5, constellation rotated | CFO beyond correction, or constant phase not absorbed | check the `CFO = ... Hz` printout. With the pilot on (default) sync + CFO correction tolerate LO offsets to ±100 kHz and beyond (pilot pre-derotation before frame sync); with the pilot off, sync itself fails above |CFO| > Rs/26 ≈ 19 kHz (score < 0.64). The RX spectrum shows the offset directly: the signal bump shifts from DC and the 2 MHz pilot shifts with it — fix large offsets at the PCBs |
 | Tall narrow tone at 2 MHz in the capture PSD | pilot tone (`txState.pilotFreq`) — normal, rx() uses it as the coarse-CFO seed | move it (tx's 5th arg) or disable (0) if it ever interferes |
 | Want to test CFO correction over cable | — | TX host: `tx_hw_control_loop('CFO', 10e3)`; RX should print `CFO = +10000.0 Hz, BER = 0` per frame |
 | DC spike at 0 Hz | LO leakage at zero IF (normal) | harmless — `rx()` subtracts the capture mean before sync/demod, so it cannot inflate the sync score or bias the gain estimate |
