@@ -6,13 +6,23 @@
 % The RX side runs separately on its own host: rx_hw_control_loop.m.
 %
 % Run from sw/matlab on the TX host, e.g.:
-%   tx_hw_control_loop()
-%   tx_hw_control_loop('M', 4, 'maxFrames', 100, 'debug', true)   % QPSK
-%   tx_hw_control_loop('CFO', 10e3)   % inject a 10 kHz baseband offset to test
-%                                      % the RX coarse/fine CFO correction over cable
+%   tx_hw_control_loop()                                          % defaults
+%   tx_hw_control_loop('M', 4, 'maxFrames', 100, 'debug', true)   % QPSK, 100 frames
+%   tx_hw_control_loop('CFO', 10e3)   % inject a 10 kHz baseband offset to test the
+%                                     % RX pilot-seeded coarse + fine CFO correction
+%                                     % over cable (RX prints CFO per frame; expect
+%                                     % "CFO = +10000.0 Hz, BER = 0")
 % (options are classic 'Name',value pairs, parsed manually - arguments-block
 %  name matching does not apply to pairs typed at the command window)
-% M must match the RX host's M exactly (both sides print it at startup).
+% M must match the RX host's M exactly (both sides print it at startup), and both
+% hosts must build the SAME frame: rx_hw_control_loop sizes SamplesPerFrame from its
+% own local tx(src(), ...) call - if you swap src() for src_text() below (short
+% debug frame: ~600 bits -> 2431 samples, ~210 symbols), swap it on the RX host too.
+%
+% Pilot tone: tx() adds a tone at txState.pilotFreq (default 2 MHz, outside the
+% +-375 kHz signal band at fs = 5 MHz; 0 disables). rx() takes the max of the
+% positive half of the capture PSD as the tone and seeds the coarse CFO with it.
+% Both loops pass txState.pilotFreq through to rx() automatically.
 % debug=true additionally: a PAPR log, an offline self-check (the exact frame
 % run through the full rx() pipeline BEFORE the radio - if it fails, the fault
 % is in the frame, not the link), and a per-frame txLog in the base workspace
@@ -26,7 +36,7 @@
 %  - SamplesPerFrame = numel(wtx): step() rejects any other frame length
 %    (this is what used to lose the bitstream).
 %  - InterpolationFactor = MCR/fs: the host rate must equal txState.fs
-%    (10 MHz), the rate the waveform was pulse-shaped for.
+%    (5 MHz), the rate the waveform was pulse-shaped for.
 %  - CenterFrequency: baseband (0), like the course example's TX - the
 %    upconverting PCB provides the RF carrier, and the card's safe range is
 %    low (it errored above ~30 MHz). TX and RX MUST use the same value; the
@@ -75,7 +85,7 @@ function tx_hw_control_loop(varargin)
         %% RX pipeline with no radio. If this does not sync and decode, the
         %% fault is in the frame, not the link.
         refBits = src();  refBits = refBits(:);
-        [~, r] = rx(wtx, false, txState.M, txState.sps, txState.beta, txState.span, txState.fs);
+        [~, r] = rx(wtx, false, txState.M, txState.sps, txState.beta, txState.span, txState.fs, txState.pilotFreq);
         if r.frameFound
             z = r.decoded;
             if txState.padMsg > 0

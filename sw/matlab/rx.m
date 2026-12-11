@@ -1,5 +1,5 @@
 %% D.E.
-function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs)
+function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq)
     arguments
         ys;
         debug = false;                                     % true -> console logs + graphs
@@ -9,6 +9,7 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs)
         span = 8;                                          % RRC span in symbols, must match tx
         % fs   = 10e6;                                       % host sample rate (Hz); sets the Hz scale of freqOffset
         fs = 5e6;
+        pilotFreq = 2e6;    % Hz - tx pilot tone (must match tx); 0 = off, use Barker coarse
     end
 
     %% Preamble + matched-filter construction (mirrors tx's rccUpsample)
@@ -91,8 +92,18 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs)
         fprintf('rx timing: mu0=%+.2f, muEnd=%+.2f samples\n', muf(1), muf(end));
     end
 
-    % [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs);
-    [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs, muf);   % + muf
+    %% 3) Coarse CFO. Preferred: the pilot tone is the tallest peak in the
+    %%    positive half of the PSD; offset = fMeas - pilotFreq. Fallback:
+    %%    the Barker-halves estimate. Both are polished by the EVM grid.
+    if pilotFreq ~= 0
+        % pilot gives the seed (unambiguous, tone is outside the signal band);
+        % the EVM grid in cfoCoarse polishes it to ~15 Hz before any demod.
+        fHz = cfoPilot(ys, pilotFreq, fs);
+        [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs, muf, fHz);
+    else
+        % [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs);
+        [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs, muf);   % + muf
+    end
 
     if debug
         fprintf('rx cfo coarse: %+.1f Hz\n', fHz);
@@ -247,12 +258,16 @@ end
 %  at 20 dB), so refine on an integer-Hz grid around it, scored by EVM of the
 %  first nScore payload symbols, then derotate the whole frame per sample.
 
-function [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs, muf)    % +muf
+function [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs, muf, f0in)    % +muf, optional f0in
     nRep   = numel(b) / 2;                                  % 13 % TODO: remove hardcoded 2 so we can send more repeated frames if we want.
     pre    = z(i0 + span*sps + (0:2*nRep-1)*sps);           % MF'd preamble chips; Why (i0 + span*sps)(2*nrep-1)*sps
-    c1     = b(1:nRep)'        * pre(1:nRep);               % half 1 vs b13
-    c2     = b(nRep+1:2*nRep)' * pre(nRep+1:2*nRep);         % half 2 vs b13
-    f0     = round(angle(c2 * conj(c1)) / (2*pi*nRep*sps) * fs);  % preamble estimate, Hz %TODO: understand...
+    if nargin >= 10 && ~isempty(f0in)
+        f0 = round(f0in);                                  % seed from the pilot tone
+    else
+        c1     = b(1:nRep)'        * pre(1:nRep);               % half 1 vs b13
+        c2     = b(nRep+1:2*nRep)' * pre(nRep+1:2*nRep);         % half 2 vs b13
+        f0     = round(angle(c2 * conj(c1)) / (2*pi*nRep*sps) * fs);  % preamble estimate, Hz %TODO: understand...
+    end
     % nScore = min(1024, floor((numel(z) - off + 1) / sps));  % symbols used for scoring
     nScore = min(1024, numel(muf));
     seg    = z(1 : off + nScore*sps);                       % prefix covering them
@@ -270,6 +285,24 @@ function [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs, muf)    % +muf
         end
     end
     z = derotatePerSample(z, fHz, fs);
+end
+
+%% Pilot-tone coarse CFO (Hz). TX adds a tone at pilotFreq, outside the signal
+%  band, so it is the tallest peak in the normalized PSD of the capture (0 dB
+%  after normalization). Just take the max over the positive-frequency half,
+%  with a margin from DC that clears the signal band (+-375 kHz) and LO
+%  leakage. Bin spacing is fs/N (~2 kHz on a short frame); the EVM grid in
+%  cfoCoarse polishes the integer-Hz result.
+
+function fHz = cfoPilot(ys, pilotFreq, fs, margin)
+    if nargin < 4, margin = 500e3; end   % ignore everything below +margin
+    N   = numel(ys);
+    Y   = fftshift(fft(ys));
+    f   = ((0:N-1)' - floor(N/2)) * fs / N;      % bin frequencies after fftshift
+    pos = find(f > margin);                      % positive half, past the margin
+    [~, pk] = max(abs(Y(pos)));
+    fMeas  = f(pos(pk));
+    fHz    = round(fMeas - pilotFreq);
 end
 
 %% Per-sample fine phase derotation: remove fHz via a ramp across the frame.

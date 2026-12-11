@@ -11,7 +11,19 @@
 %   rx_hw_control_loop('M', 4, 'maxFrames', 100, 'debug', true)   % QPSK
 % (options are classic 'Name',value pairs, parsed manually - arguments-block
 %  name matching does not apply to pairs typed at the command window)
-% M must match the TX host's M exactly (both sides print it at startup).
+% M and the frame must match the TX host's exactly: both sides build the frame
+% locally via tx(src(), ...) - same repo, same source call (src() or src_text()),
+% same M (both banners print it at startup). A mismatch shows up as NO SYNC or a
+% truncated capture, because SamplesPerFrame comes from the local frame length.
+%
+% Per frame it prints sync position, the total CFO estimate (pilot-seeded coarse +
+% fine, Hz) and BER against the local reference bits. To test CFO correction over
+% cable, start the TX with 'CFO', 10e3 - expect "CFO = +10000.0 Hz, BER = 0".
+%
+% Pilot tone: tx() adds a tone at txState.pilotFreq (default 2 MHz, outside the
+% +-375 kHz signal band at fs = 5 MHz); it is the tallest peak in the positive
+% half of the capture PSD, and rx() hunts it for the coarse CFO. Both loops pass
+% txState.pilotFreq through automatically.
 %
 % HW notes: same as the TX side - MCR 100e6 fixed, burst mode = one frame per
 % step(), int16 transport (scale by 2^15). SamplesPerFrame is set to the full
@@ -56,7 +68,7 @@ function rx_hw_control_loop(varargin)
     % k = 1;
     while k < p.maxFrames
         ys = double(step(rxObj)) / 2^15;   % int16 full scale is 2^15
-        [zs, rxState] = rx(ys, p.debug, txState.M, txState.sps, txState.beta, txState.span, txState.fs);
+        [zs, rxState] = rx(ys, p.debug, txState.M, txState.sps, txState.beta, txState.span, txState.fs, txState.pilotFreq);
         
         k = k + 1;
         %%%
