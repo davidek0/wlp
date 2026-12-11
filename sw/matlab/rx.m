@@ -27,6 +27,8 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs)
     % signal crushes the score from ~0.97 to ~0.35 - looks like "no preamble").
     % It would also bias the preamble gain estimate toward DC.
     ys = ys - mean(ys);
+    % [bhp, ahp] = butter(2, 2*1000/fs, 'high'); 
+    % ys = filtfilt(bhp, ahp, ys);
 
     %% 1) Frame sync at sample rate: normalized, CFO-tolerant preamble match.
     %    score(i) correlates the two Barker-13 halves of the window against
