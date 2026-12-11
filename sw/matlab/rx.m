@@ -145,8 +145,7 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs)
         'syncThresh', tau, ...
         'freqOffset', fHz, ...             % total CFO estimate (coarse + fine), Hz at host rate
         'gainEstimate', g, ...             % complex channel estimate from preamble
-        % 'symsRaw',   z(off + (0:nSym-1)*sps), ...  % symbol-rate payload, pre-equalization
-        'symsRaw',   strobeAt(z, off + (0:nSym-1)'*sps + muf), % pre-equalization, tracked centers
+        'symsRaw',   strobeAt(z, off + (0:nSym-1)'*sps + muf), ... % pre-equalization, tracked centers
         'symsEq',    y, ...
         'bits',      bits, ...             % Hamming-encoded bits (pre-decode)
         'decoded',   zs);
@@ -246,7 +245,7 @@ end
 %  at 20 dB), so refine on an integer-Hz grid around it, scored by EVM of the
 %  first nScore payload symbols, then derotate the whole frame per sample.
 
-function [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs)
+function [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs, muf)    % +muf
     nRep   = numel(b) / 2;                                  % 13 % TODO: remove hardcoded 2 so we can send more repeated frames if we want.
     pre    = z(i0 + span*sps + (0:2*nRep-1)*sps);           % MF'd preamble chips; Why (i0 + span*sps)(2*nrep-1)*sps
     c1     = b(1:nRep)'        * pre(1:nRep);               % half 1 vs b13

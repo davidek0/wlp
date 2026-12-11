@@ -51,7 +51,7 @@ function tx_hw_control_loop(varargin)
         wtx = wtx / max(abs(wtx));
     end
     fprintf('tx loop: frame = %d samples @ %.1f MHz host rate (interp=%d), %d-QAM, Rs = %.2f MHz\n', ...
-        frameLen, txState.fs/1e6, interp, p.M, txState.Rs/1e6);
+        frameLen, txState.fs/1e6, interp, txState.M, txState.Rs/1e6);
     fprintf('tx loop: PAPR %.1f dB - int16 peak scaling holds average power this far below full scale\n', ...
         20*log10(papr));
 
@@ -60,7 +60,7 @@ function tx_hw_control_loop(varargin)
         %% RX pipeline with no radio. If this does not sync and decode, the
         %% fault is in the frame, not the link.
         refBits = src();  refBits = refBits(:);
-        [~, r] = rx(wtx, false, p.M, txState.sps, txState.beta, txState.span, txState.fs);
+        [~, r] = rx(wtx, false, txState.M, txState.sps, txState.beta, txState.span, txState.fs);
         if r.frameFound
             z = r.decoded;
             if txState.padMsg > 0

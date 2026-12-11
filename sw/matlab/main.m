@@ -15,7 +15,7 @@ sourceData = src();
 
 
 %% Encode symbols and transmit through the channel
-[txSignal, txState] = tx(sourceData, 10e6, M, false);
+[txSignal, txState] = tx(sourceData, 5e6, M, false);
 
 
 %% Propagate through (synthetic) channel
@@ -24,7 +24,7 @@ channelState.pathGains = pathGains;
 
 
 %% Clock recovery, downsampling, rx stuff
-[rxSymbols, rxState] = rx(rxSignal, false, M);
+[rxSymbols, rxState] = rx(rxSignal, false, txState.M, txState.sps, txState.beta, txState.span, txState.fs);
 decodedData = rxState.decoded;
 
 %% Viz

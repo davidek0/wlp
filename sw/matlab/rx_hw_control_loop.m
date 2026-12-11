@@ -56,7 +56,7 @@ function rx_hw_control_loop(varargin)
     % k = 1;
     while k < p.maxFrames
         ys = double(step(rxObj)) / 2^15;   % int16 full scale is 2^15
-        [zs, rxState] = rx(ys, p.debug, p.M, txState.sps, txState.beta, txState.span, txState.fs);
+        [zs, rxState] = rx(ys, p.debug, txState.M, txState.sps, txState.beta, txState.span, txState.fs);
         
         k = k + 1;
         %%%
