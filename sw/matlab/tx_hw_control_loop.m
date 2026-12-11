@@ -8,6 +8,8 @@
 % Run from sw/matlab on the TX host, e.g.:
 %   tx_hw_control_loop()
 %   tx_hw_control_loop('M', 4, 'maxFrames', 100, 'debug', true)   % QPSK
+%   tx_hw_control_loop('CFO', 10e3)   % inject a 10 kHz baseband offset to test
+%                                      % the RX coarse/fine CFO correction over cable
 % (options are classic 'Name',value pairs, parsed manually - arguments-block
 %  name matching does not apply to pairs typed at the command window)
 % M must match the RX host's M exactly (both sides print it at startup).
@@ -37,6 +39,7 @@ function tx_hw_control_loop(varargin)
         'CenterFrequency', 0, ...                % Hz - baseband; MUST match the RX USRP
         'MasterClockRate', 100e6, ...            % Hz, N210 max over GbE
         'M',               16, ...                % QAM order: 16, or 4 (QPSK) for robustness
+        'CFO',             0, ...                 % Hz - test offset injected digitally at baseband
         'maxFrames',       inf, ...              % inf = loop until Ctrl+C
         'debug',           true), varargin);
 
@@ -54,6 +57,18 @@ function tx_hw_control_loop(varargin)
         frameLen, txState.fs/1e6, interp, txState.M, txState.Rs/1e6);
     fprintf('tx loop: PAPR %.1f dB - int16 peak scaling holds average power this far below full scale\n', ...
         20*log10(papr));
+
+    %% Optional test offset: rotate the whole frame by a per-sample complex
+    %% ramp, so the RX sees a carrier offset of exactly p.CFO Hz at baseband
+    %% (unambiguous for the RX coarse estimator while |CFO| < fs/(2*13*sps)).
+    %% Same wtx every burst -> every frame starts its ramp at phase 0, and the
+    %% RX re-estimates the CFO per frame anyway.
+    if p.CFO ~= 0
+        n = (0:numel(wtx)-1)';
+        wtx = wtx .* exp(1j*2*pi*p.CFO/txState.fs * n);
+        fprintf('tx loop: injecting CFO = %+.1f Hz (%.4f cycles/sample at fs = %.1f MHz)\n', ...
+            p.CFO, p.CFO/txState.fs, txState.fs/1e6);
+    end
 
     if p.debug
         %% TX self-check: the exact frame about to be sent, through the full
