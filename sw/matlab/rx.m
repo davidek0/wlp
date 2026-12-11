@@ -66,6 +66,8 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq, nBarke
                   % capture, any SNR) 0.594; true preamble >= 0.669 even at
                   % 44 kHz CFO; pure noise 0.25. Above ~48 kHz CFO the coarse
                   % CFO estimate wraps (half-spacing ambiguity) anyway.
+    % tau = 0.3; % QPSK over air 20 cm
+    tau = 0.26;
     if numel(ys) < Lp
         if debug
             fprintf('rx sync: frame too short (%d < %d samples), no sync\n', numel(ys), Lp);
