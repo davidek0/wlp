@@ -6,16 +6,28 @@
 % The RX side runs separately on its own host: rx_hw_control_loop.m.
 %
 % Run from sw/matlab on the TX host, e.g.:
-%   tx_hw_control_loop()
-%   tx_hw_control_loop('M', 4, 'maxFrames', 100, 'debug', true)   % QPSK
+%   tx_hw_control_loop()                                          % defaults
+%   tx_hw_control_loop('M', 4, 'maxFrames', 100, 'debug', true)   % QPSK, 100 frames
+%   tx_hw_control_loop('CFO', 10e3)   % inject a 10 kHz baseband offset to test the
+%                                     % RX pilot-seeded coarse + fine CFO correction
+%                                     % over cable (RX prints CFO per frame; expect
+%                                     % "CFO = +10000.0 Hz, BER = 0")
 % (options are classic 'Name',value pairs, parsed manually - arguments-block
 %  name matching does not apply to pairs typed at the command window)
-% M must match the RX host's M exactly (both sides print it at startup).
+% M and nBarkerRep must match the RX host's exactly (both sides build the frame from
+% the same tx() parameters), and both
+% hosts must build the SAME frame: rx_hw_control_loop sizes SamplesPerFrame from its
+% own local tx(src(), ...) call - if you swap src() for src_text() below (short
+% debug frame: ~600 bits -> 2431 samples, ~210 symbols), swap it on the RX host too.
+%
+% Pilot tone: tx() adds a tone at txState.pilotFreq (default 1 MHz, outside the
+% +-375 kHz signal band at fs = 5 MHz; 0 disables). rx() takes the max of the
+% positive half of the capture PSD as the tone and seeds the coarse CFO with it.
+% Both loops pass txState.pilotFreq through to rx() automatically.
 % debug=true additionally: a PAPR log, an offline self-check (the exact frame
 % run through the full rx() pipeline BEFORE the radio - if it fails, the fault
-% is in the frame, not the link), reference waveform/spectrum/eye plots of the
-% frame as sent, and a per-frame txLog in the base workspace (frame #, wall
-% clock, send time).
+% is in the frame, not the link), and a per-frame txLog in the base workspace
+% (frame #, wall clock, send time).
 %
 % HW interaction follows the course example (course-material/Tx_Rx_Example.m):
 %  - MasterClockRate 100e6 is fixed by the N210 over GbE ("do not change").
@@ -25,7 +37,7 @@
 %  - SamplesPerFrame = numel(wtx): step() rejects any other frame length
 %    (this is what used to lose the bitstream).
 %  - InterpolationFactor = MCR/fs: the host rate must equal txState.fs
-%    (10 MHz), the rate the waveform was pulse-shaped for.
+%    (5 MHz), the rate the waveform was pulse-shaped for.
 %  - CenterFrequency: baseband (0), like the course example's TX - the
 %    upconverting PCB provides the RF carrier, and the card's safe range is
 %    low (it errored above ~30 MHz). TX and RX MUST use the same value; the
@@ -35,14 +47,16 @@
 function tx_hw_control_loop(varargin)
     p = nvPairs(struct( ...
         'IPAddress',       '192.168.10.12', ...   % TX USRP
-        'CenterFrequency', 0, ...                % Hz - baseband; MUST match the RX USRP
+        'CenterFrequency', 1e6, ...                % Hz - baseband; MUST match the RX USRP
         'MasterClockRate', 100e6, ...            % Hz, N210 max over GbE
         'M',               16, ...                % QAM order: 16, or 4 (QPSK) for robustness
+        'CFO',             0, ...                 % Hz - test offset injected digitally at baseband
+        'nBarkerRep',      2, ...                 % Barker-13 preamble repeats (EVEN); MUST match the RX host
         'maxFrames',       inf, ...              % inf = loop until Ctrl+C
         'debug',           true), varargin);
 
     %% Build the baseband frame: src -> Hamming(15,11) -> M-QAM -> Barker -> RRC
-    [wtx, txState] = tx(src(), 5e6, p.M, p.debug);
+    [wtx, txState] = tx(src(), 5e6, p.M, p.debug, 1e6, 0.02, p.nBarkerRep);   % pilotFreq/pilotAmp = tx defaults
     wtx = wtx(:);
     frameLen = numel(wtx);
     interp = round(p.MasterClockRate / txState.fs);   % host rate = MCR/interp = txState.fs
@@ -52,17 +66,28 @@ function tx_hw_control_loop(varargin)
         wtx = wtx / max(abs(wtx));
     end
     fprintf('tx loop: frame = %d samples @ %.1f MHz host rate (interp=%d), %d-QAM, Rs = %.2f MHz\n', ...
-        frameLen, txState.fs/1e6, interp, p.M, txState.Rs/1e6);
+        frameLen, txState.fs/1e6, interp, txState.M, txState.Rs/1e6);
     fprintf('tx loop: PAPR %.1f dB - int16 peak scaling holds average power this far below full scale\n', ...
         20*log10(papr));
+
+    %% Optional test offset: rotate the whole frame by a per-sample complex
+    %% ramp, so the RX sees a carrier offset of exactly p.CFO Hz at baseband
+    %% (unambiguous for the RX coarse estimator while |CFO| < fs/(2*13*sps)).
+    %% Same wtx every burst -> every frame starts its ramp at phase 0, and the
+    %% RX re-estimates the CFO per frame anyway.
+    if p.CFO ~= 0
+        n = (0:numel(wtx)-1)';
+        wtx = wtx .* exp(1j*2*pi*p.CFO/txState.fs * n);
+        fprintf('tx loop: injecting CFO = %+.1f Hz (%.4f cycles/sample at fs = %.1f MHz)\n', ...
+            p.CFO, p.CFO/txState.fs, txState.fs/1e6);
+    end
 
     if p.debug
         %% TX self-check: the exact frame about to be sent, through the full
         %% RX pipeline with no radio. If this does not sync and decode, the
-        %% fault is in the frame, not the link. Plots = reference of what the
-        %% RX should see: compare against the RX debug PSD to find added junk.
+        %% fault is in the frame, not the link.
         refBits = src();  refBits = refBits(:);
-        [~, r] = rx(wtx, false, p.M, txState.sps, txState.beta, txState.span, txState.fs);
+        [~, r] = rx(wtx, false, txState.M, txState.sps, txState.beta, txState.span, txState.fs, txState.pilotFreq, txState.nBarkerRep);
         if r.frameFound
             z = r.decoded;
             if txState.padMsg > 0
@@ -75,9 +100,6 @@ function tx_hw_control_loop(varargin)
             fprintf('tx self-check: FAILED - the frame does not even sync offline (score %.3f)\n', ...
                 r.syncScore);
         end
-        viz('waveform', wtx, [], txState.fs);            % time domain: Barker chips + payload
-        viz('spectrum', wtx, [], txState.fs, 'TX frame as sent', '');
-        viz('eye',      wtx, txState.sps, 'TX shaped frame');
     end
 
     %% Init the SDRuTransmitter: course-example constructor + SamplesPerFrame
