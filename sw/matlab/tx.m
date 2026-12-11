@@ -57,7 +57,7 @@ function [wtx, txState] = tx(xs, fs, M, debug)
     end
 
     [wtx, sps, beta, span] = rccUpsample(xs, 10, 0.50, 8);
-    Rs = fs / sps; %  shaped signal occupies Rs·(1+β) = 1.25e6 × 1.35 ≈ 1.7 MHz total
+    Rs = fs / sps; %  (symbol rate)shaped signal occupies Rs·(1+β) = 1.25e6 × 1.35 ≈ 1.7 MHz total
 
     
 
