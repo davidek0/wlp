@@ -1,4 +1,4 @@
-function [wtx, txState] = tx(xs, fs, M, debug, pilotFreq, pilotAmp)
+function [wtx, txState] = tx(xs, fs, M, debug, pilotFreq, pilotAmp, nBarkerRep)
     arguments
         xs = src();
         % fs -- sample rate
@@ -13,8 +13,10 @@ function [wtx, txState] = tx(xs, fs, M, debug, pilotFreq, pilotAmp)
         % Pilot tone for RX coarse CFO: a complex exp placed OUTSIDE the signal
         % band (99% of wtx power is within +-315 kHz at fs=5 MHz). Keep it below
         % fs/2 = 2.5 MHz - a "3 MHz" tone would alias to -2 MHz. 0 disables.
-        pilotFreq = 2e6;    % Hz
+        pilotFreq = 1e6;    % Hz - 1 MHz: clear of the +-375 kHz signal band and well inside the radio filter passband
         pilotAmp  = 0.02;   % absolute; wtx RMS at this point is ~0.088 (2^-3.5)
+        nBarkerRep = 2;     % Barker-13 repeats in the preamble; EVEN (rx splits into
+                            % two halves); must match the rx side
     end
 
     %% Source encode and fetch binary stream
@@ -51,9 +53,8 @@ function [wtx, txState] = tx(xs, fs, M, debug, pilotFreq, pilotAmp)
     %% Barker preamble for frame sync + coarse frequency correction.
     % Bipolar ±1 real chips, same amplitude scale as the QAM grid,
     % so they can ride in the same waveform. Added AFTER modulation.
-    N_barkerrepeat = 2;
     barkerCode = comm.BarkerCode(Length=13, ...
-        SamplesPerFrame=13*N_barkerrepeat);
+        SamplesPerFrame=13*nBarkerRep);
     
     xs = [barkerCode(); xs];
     
@@ -82,7 +83,8 @@ function [wtx, txState] = tx(xs, fs, M, debug, pilotFreq, pilotAmp)
         'Rs',         Rs, ...          % 1.25 MHz
         'sps',        sps, 'beta', beta, 'span', span, ...
         'pilotFreq',  pilotFreq, ...        % Hz, 0 = no pilot; rx() hunts for it
-        'preLen',     barkerCode.Length*N_barkerrepeat, ...  % Barker chips at front, RX syncs on 2nd 13
+        'preLen',     barkerCode.Length*nBarkerRep, ...  % Barker chips at front
+        'nBarkerRep', nBarkerRep, ...                  % rx() builds its templates from this
         'padMsg',     padMsg, ...      % zero bits to strip after decode
         'pairDelaySym', span);         % TX+RX matched filter delay
 

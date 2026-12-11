@@ -1,5 +1,5 @@
 %% D.E.
-function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq)
+function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq, nBarkerRep)
     arguments
         ys;
         debug = false;                                     % true -> console logs + graphs
@@ -9,14 +9,16 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq)
         span = 8;                                          % RRC span in symbols, must match tx
         % fs   = 10e6;                                       % host sample rate (Hz); sets the Hz scale of freqOffset
         fs = 5e6;
-        pilotFreq = 2e6;    % Hz - tx pilot tone (must match tx); 0 = off, use Barker coarse
+        pilotFreq = 1e6;    % Hz - tx pilot tone (must match tx); 0 = off, use Barker coarse
+        nBarkerRep = 2;    % Barker-13 repeats (EVEN); must match tx's preamble
     end
 
     %% Preamble + matched-filter construction (mirrors tx's rccUpsample)
-    % Barker-13 x2 chips, shaped by the same RRC pulse the payload rides on,
-    % so the sync correlator sees the preamble as actually transmitted.
-    % p1/p2 are the two shaped 13-chip halves (sync combines them noncoherently).
-    barkerCode = comm.BarkerCode(Length=13, SamplesPerFrame=13*2);
+    % Barker-13 x nBarkerRep chips, shaped by the same RRC pulse the payload
+    % rides on, so the sync correlator sees the preamble as actually
+    % transmitted. p1/p2 are the two shaped halves (sync combines them
+    % noncoherently).
+    barkerCode = comm.BarkerCode(Length=13, SamplesPerFrame=13*nBarkerRep);
     [b, p, h, p1, p2] = preamble(barkerCode, sps, beta, span); % Note: b is unchanged in preamble fnc (just sent back to us).
     nP = numel(b);
     k  = log2(M);
@@ -275,7 +277,7 @@ end
 %  first nScore payload symbols, then derotate the whole frame per sample.
 
 function [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs, muf, f0in)    % +muf, optional f0in
-    nRep   = numel(b) / 2;                                  % 13 % TODO: remove hardcoded 2 so we can send more repeated frames if we want.
+    nRep   = numel(b) / 2;                                  % chips per half (13*nBarkerRep/2)
     pre    = z(i0 + span*sps + (0:2*nRep-1)*sps);           % MF'd preamble chips; Why (i0 + span*sps)(2*nrep-1)*sps
     if nargin >= 10 && ~isempty(f0in)
         f0 = round(f0in);                                  % seed from the pilot tone

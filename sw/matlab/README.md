@@ -45,7 +45,7 @@ To simulate the robustness mode, set `M = 4` at the top of `main.m` before runni
 For a short debug frame (eye diagram with ~210 traces instead of ~80k symbols),
 replace `src()` with `src_text()` in `main.m` (both call sites).
 
-`tx()` adds a pilot tone at `txState.pilotFreq` (default 2 MHz, outside the
+`tx()` adds a pilot tone at `txState.pilotFreq` (default 1 MHz, outside the
 ±375 kHz signal band at fs = 5 MHz) and `rx()` hunts it (max of the positive half
 of the capture PSD) to seed the coarse CFO — pass `0` for `pilotFreq` on both
 sides to disable.
@@ -111,7 +111,7 @@ rx loop: frame 1, sync @ sample 1, CFO = +0.0 Hz, decoded 237024 bits, BER = 0.0
 | Frame (M=16) | Barker-13×2 + 80,805 16-QAM symbols → 808,381 samples ≈ 161.7 ms @ 5 MHz |
 | Frame (M=4) | Barker-13×2 + 161,610 QPSK symbols → ~1,616,431 samples ≈ 323.3 ms @ 5 MHz |
 | Symbol rate Rs | 500 kHz (sps = 10, fs = 5 MHz), shaped BW = Rs·(1+β) = 750 kHz (99% within ±315 kHz) |
-| Pilot tone | `txState.pilotFreq` = 2 MHz (outside the signal band; 0 disables) — rx() takes the PSD max over f > 500 kHz as the tone |
+| Pilot tone | `txState.pilotFreq` = 1 MHz (outside the signal band; 0 disables) — rx() takes the PSD max over f > 500 kHz as the tone |
 | Hamming | (15,11), padMsg = 4 zero bits stripped after decode |
 | Both hosts must derive the same frame length | they each run `tx(src())` locally — keep the repo/assets identical on both hosts, same source call, and pass the same `M` on both sides |
 
@@ -140,7 +140,7 @@ against its threshold, constellation (equalized vs raw, ideal grid), EVM
 histogram + EVM over time, eye diagram of the equalized payload, and PSDs of the
 raw capture vs the matched-filtered payload. The PSD pair is the link-budget
 view: bump height over the noise floor, tone positions (signal bump at DC,
-pilot at 2 MHz), and whether the ~750 kHz shaped band survived the front end.
+pilot at 1 MHz), and whether the ~750 kHz shaped band survived the front end.
 
 TX debug (`debug=true` on `tx_hw_control_loop`) prints the frame's PAPR (the
 average-power cost of int16 peak scaling), runs a **self-check**: the exact
@@ -160,8 +160,8 @@ timing.
 | sync lands mid-buffer, `score` well below 0.64 | weak signal or straddled buffer | check I/Q cables & amplitude; if `sync @ sample` is near the buffer end, the buffer straddled two TX frames — the next frame is clean (or increase the `pause(0.1)` in the TX loop) |
 | sync OK, BER ≈ 0.5, constellation mirrored | I/Q cables swapped | swap I and Q cables (or the constellation is mirrored — BER stays high until fixed) |
 | sync OK, BER ≈ 0.5, startup banners show different `%d-QAM` | TX and RX launched with different `M` | relaunch both loops with the same `M` (frame length and demod grid both depend on it) |
-| sync OK, BER ≈ 0.5, constellation rotated | CFO beyond correction, or constant phase not absorbed | check the `CFO = ... Hz` printout. With the pilot on (default) sync + CFO correction tolerate LO offsets to ±100 kHz and beyond (pilot pre-derotation before frame sync); with the pilot off, sync itself fails above |CFO| > Rs/26 ≈ 19 kHz (score < 0.64). The RX spectrum shows the offset directly: the signal bump shifts from DC and the 2 MHz pilot shifts with it — fix large offsets at the PCBs |
-| Tall narrow tone at 2 MHz in the capture PSD | pilot tone (`txState.pilotFreq`) — normal, rx() uses it as the coarse-CFO seed | move it (tx's 5th arg) or disable (0) if it ever interferes |
+| sync OK, BER ≈ 0.5, constellation rotated | CFO beyond correction, or constant phase not absorbed | check the `CFO = ... Hz` printout. With the pilot on (default) sync + CFO correction tolerate LO offsets to ±100 kHz and beyond (pilot pre-derotation before frame sync); with the pilot off, sync itself fails above |CFO| > Rs/26 ≈ 19 kHz (score < 0.64). The RX spectrum shows the offset directly: the signal bump shifts from DC and the 1 MHz pilot shifts with it — fix large offsets at the PCBs |
+| Tall narrow tone at 1 MHz in the capture PSD | pilot tone (`txState.pilotFreq`) — normal, rx() uses it as the coarse-CFO seed | move it (tx's 5th arg) or disable (0) if it ever interferes |
 | Want to test CFO correction over cable | — | TX host: `tx_hw_control_loop('CFO', 10e3)`; RX should print `CFO = +10000.0 Hz, BER = 0` per frame |
 | DC spike at 0 Hz | LO leakage at zero IF (normal) | harmless — `rx()` subtracts the capture mean before sync/demod, so it cannot inflate the sync score or bias the gain estimate |
 | BER small but nonzero | noise/amplitude | check EVM% in debug; TX clipping warning is expected (peak ≈ 2.0 scaled to int16 full scale) — harmless, gain is estimated at RX |

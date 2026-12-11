@@ -14,12 +14,13 @@
 %                                     % "CFO = +10000.0 Hz, BER = 0")
 % (options are classic 'Name',value pairs, parsed manually - arguments-block
 %  name matching does not apply to pairs typed at the command window)
-% M must match the RX host's M exactly (both sides print it at startup), and both
+% M and nBarkerRep must match the RX host's exactly (both sides build the frame from
+% the same tx() parameters), and both
 % hosts must build the SAME frame: rx_hw_control_loop sizes SamplesPerFrame from its
 % own local tx(src(), ...) call - if you swap src() for src_text() below (short
 % debug frame: ~600 bits -> 2431 samples, ~210 symbols), swap it on the RX host too.
 %
-% Pilot tone: tx() adds a tone at txState.pilotFreq (default 2 MHz, outside the
+% Pilot tone: tx() adds a tone at txState.pilotFreq (default 1 MHz, outside the
 % +-375 kHz signal band at fs = 5 MHz; 0 disables). rx() takes the max of the
 % positive half of the capture PSD as the tone and seeds the coarse CFO with it.
 % Both loops pass txState.pilotFreq through to rx() automatically.
@@ -50,11 +51,12 @@ function tx_hw_control_loop(varargin)
         'MasterClockRate', 100e6, ...            % Hz, N210 max over GbE
         'M',               16, ...                % QAM order: 16, or 4 (QPSK) for robustness
         'CFO',             0, ...                 % Hz - test offset injected digitally at baseband
+        'nBarkerRep',      2, ...                 % Barker-13 preamble repeats (EVEN); MUST match the RX host
         'maxFrames',       inf, ...              % inf = loop until Ctrl+C
         'debug',           true), varargin);
 
     %% Build the baseband frame: src -> Hamming(15,11) -> M-QAM -> Barker -> RRC
-    [wtx, txState] = tx(src(), 5e6, p.M, p.debug);
+    [wtx, txState] = tx(src(), 5e6, p.M, p.debug, 1e6, 0.02, p.nBarkerRep);   % pilotFreq/pilotAmp = tx defaults
     wtx = wtx(:);
     frameLen = numel(wtx);
     interp = round(p.MasterClockRate / txState.fs);   % host rate = MCR/interp = txState.fs
@@ -85,7 +87,7 @@ function tx_hw_control_loop(varargin)
         %% RX pipeline with no radio. If this does not sync and decode, the
         %% fault is in the frame, not the link.
         refBits = src();  refBits = refBits(:);
-        [~, r] = rx(wtx, false, txState.M, txState.sps, txState.beta, txState.span, txState.fs, txState.pilotFreq);
+        [~, r] = rx(wtx, false, txState.M, txState.sps, txState.beta, txState.span, txState.fs, txState.pilotFreq, txState.nBarkerRep);
         if r.frameFound
             z = r.decoded;
             if txState.padMsg > 0
