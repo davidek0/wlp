@@ -46,7 +46,7 @@
 function tx_hw_control_loop(varargin)
     p = nvPairs(struct( ...
         'IPAddress',       '192.168.10.12', ...   % TX USRP
-        'CenterFrequency', 0, ...                % Hz - baseband; MUST match the RX USRP
+        'CenterFrequency', 1e6, ...                % Hz - baseband; MUST match the RX USRP
         'MasterClockRate', 100e6, ...            % Hz, N210 max over GbE
         'M',               16, ...                % QAM order: 16, or 4 (QPSK) for robustness
         'CFO',             0, ...                 % Hz - test offset injected digitally at baseband

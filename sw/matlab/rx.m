@@ -318,6 +318,9 @@ function fHz = cfoPilot(ys, pilotFreq, fs, margin)
     pos = find(f > margin);                      % positive half, past the margin
     [~, pk] = max(abs(Y(pos)));
     fMeas  = f(pos(pk));
+    
+    fprintf('fMeas = %.0f Hz\n', fMeas);
+    
     fHz    = round(fMeas - pilotFreq);
 end
 
