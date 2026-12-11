@@ -68,22 +68,38 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs)
         return;
     end
 
+    % %% 2) RRC matched filter -> raised-cosine, ISI-free at symbol centers.
+    % z = matchedFilter(ys, h);
+
+    % %% 3) Coarse CFO, integer Hz: the two identical 13-chip Barker halves of the
+    % %    preamble give an estimate unambiguous for |f| < fs/(2*13*sps) (~48 kHz
+    % %    at fs=10 MHz, sps=8) but noisy (~hundreds of Hz at 20 dB). Refine on an
+    % %    integer-Hz grid around it, scored by EVM of the first payload symbols,
+    % %    then per-sample derotate the whole frame.
+    % off = i0 + span*sps + nP*sps;                           % first payload symbol in z
     %% 2) RRC matched filter -> raised-cosine, ISI-free at symbol centers.
     z = matchedFilter(ys, h);
-
-    %% 3) Coarse CFO, integer Hz: the two identical 13-chip Barker halves of the
-    %    preamble give an estimate unambiguous for |f| < fs/(2*13*sps) (~48 kHz
-    %    at fs=10 MHz, sps=8) but noisy (~hundreds of Hz at 20 dB). Refine on an
-    %    integer-Hz grid around it, scored by EVM of the first payload symbols,
-    %    then per-sample derotate the whole frame.
     off = i0 + span*sps + nP*sps;                           % first payload symbol in z
-    [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs);
+
+    %% 2b) NEW: Gardner timing loop. Rotation-invariant TED, so it runs BEFORE
+    %%     CFO correction. Estimates the per-symbol timing trajectory once;
+    %%     every decimation below reads z at the tracked positions.
+    [muf, nSym] = gardnerTrack(z, off, sps, nP);
+    if debug
+        fprintf('rx timing: mu0=%+.2f, muEnd=%+.2f samples\n', muf(1), muf(end));
+    end
+
+    % [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs);
+    [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs, muf);   % + muf
+
     if debug
         fprintf('rx cfo coarse: %+.1f Hz\n', fHz);
     end
 
     %% 4) First demod pass: blind gain -> decimate at symbol centers -> 16-QAM
-    [g, y, nSym, sym] = demodPass(z, i0, b, off, sps, span, M);
+    % [g, y, nSym, sym] = demodPass(z, i0, b, off, sps, span, M);
+    [g, y, nSym, sym] = demodPass(z, i0, b, off, sps, span, M, muf);  % + muf (both call sites)
+
     if debug
         fprintf('rx payload: off=%d, nSym=%d\n', off, nSym);
     end
@@ -99,7 +115,9 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs)
         df   = cfoFine(y, sym, M, sps, fs, nUse);
         fHz  = fHz + df;
         z    = derotatePerSample(z, df, fs);
-        [g, y, nSym, sym] = demodPass(z, i0, b, off, sps, span, M);
+        % [g, y, nSym, sym] = demodPass(z, i0, b, off, sps, span, M);
+        [g, y, nSym, sym] = demodPass(z, i0, b, off, sps, span, M, muf);  % + muf (both call sites)
+
         if debug
             fprintf('rx cfo fine %d: %+.3f Hz (total %+.2f Hz)\n', it, df, fHz);
         end
@@ -127,7 +145,8 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs)
         'syncThresh', tau, ...
         'freqOffset', fHz, ...             % total CFO estimate (coarse + fine), Hz at host rate
         'gainEstimate', g, ...             % complex channel estimate from preamble
-        'symsRaw',   z(off + (0:nSym-1)*sps), ...  % symbol-rate payload, pre-equalization
+        % 'symsRaw',   z(off + (0:nSym-1)*sps), ...  % symbol-rate payload, pre-equalization
+        'symsRaw',   strobeAt(z, off + (0:nSym-1)'*sps + muf), % pre-equalization, tracked centers
         'symsEq',    y, ...
         'bits',      bits, ...             % Hamming-encoded bits (pre-decode)
         'decoded',   zs);
@@ -142,6 +161,12 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs)
         yline(tau, 'r--', 'threshold');
         xline(i0, 'g', sprintf('i0=%d', i0));
         title('Normalized preamble match score'); xlabel('sample index'); ylabel('score');
+
+        getNamedFig('rx timing');                    % <-- NEW
+        plot(muf); grid on;                          % <-- NEW
+        title('Gardner timing trajectory \mu(k)');    % <-- NEW
+        xlabel('payload symbol'); ylabel('samples');% <-- NEW
+
         eqSig = z(off:end) / g;   % equalized, CFO-corrected payload waveform
         viz('constellation', rxState.symsEq, rxState.symsRaw, k);
         viz('evm',           rxState.symsEq, rxState.symsRaw, k);
@@ -227,13 +252,15 @@ function [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs)
     c1     = b(1:nRep)'        * pre(1:nRep);               % half 1 vs b13
     c2     = b(nRep+1:2*nRep)' * pre(nRep+1:2*nRep);         % half 2 vs b13
     f0     = round(angle(c2 * conj(c1)) / (2*pi*nRep*sps) * fs);  % preamble estimate, Hz %TODO: understand...
-    nScore = min(1024, floor((numel(z) - off + 1) / sps));  % symbols used for scoring
+    % nScore = min(1024, floor((numel(z) - off + 1) / sps));  % symbols used for scoring
+    nScore = min(1024, numel(muf));
     seg    = z(1 : off + nScore*sps);                       % prefix covering them
     bestEVM = inf;  fHz = f0;
     for fc = f0 + (-1500:15:1500)                           % integer-Hz grid around f0
         zs  = derotatePerSample(seg, fc, fs);
         g   = estimateGain(zs, i0, b, sps, span);
-        y   = decimateEqualize(zs, off, sps, g);  y = y(1:nScore);
+        % y   = decimateEqualize(zs, off, sps, g);  y = y(1:nScore);
+        y   = decimateEqualize(zs, off, sps, g, muf(1:nScore));   % <- pass ONLY the scored prefix
         sy  = demodQAM(y, M);
         ref = qammod(sy, M, 'gray', InputType='integer', UnitAveragePower=true);
         evm = mean(abs(y - ref).^2);
@@ -261,11 +288,61 @@ function df = cfoFine(y, sym, M, sps, fs, nUse)
     df  = p(1) * fs / (2*pi*sps);
 end
 
+%% NEW: Gardner timing loop, preamble-seeded. Tracks the fractional symbol-
+%  timing offset mu(k) with a 2nd-order (PI) loop:
+%    proportional path -> kills the fractional offset frame sync can't see
+%    integrator          -> absorbs symbol-clock drift (SRO) over the frame
+%  TED: e = Re{ conj(y(k-1/2)) * (y(k) - y(k-1)) }, rotation-invariant.
+%  Raw e > 0 means we sampled LATE, hence the sign flip before the update.
+%  Loop starts at the first preamble chip so it is partly converged when the
+%  payload begins. muf is returned aligned to payload symbols.
+
+function [muf, nSym] = gardnerTrack(z, off, sps, nPre)
+    tStart = off - nPre*sps;                     % first preamble chip center in z
+    nSym   = floor((numel(z) - off + 1) / sps);  % payload symbols (as before)
+    nTot   = nPre + nSym;
+    Kp = 0.05;  Ki = 1e-3;      % settle ~100 syms; slew limit Ki/2 ~ 50 ppm at sps=10
+    mu = 0; integ = 0; yprev = 0;
+    muAll = zeros(nTot, 1);
+    for k = 1:nTot
+        t     = tStart + (k-1)*sps + mu;
+        yk    = strobeAt(z, t);
+        yhalf = strobeAt(z, t - sps/2);
+        muAll(k) = mu;                           % offset actually used at symbol k
+        e = real(conj(yhalf) * (yk - yprev));    % Gardner TED
+        e = e / (abs(yk)^2 + abs(yprev)^2 + 1e-12);   % gain-invariant
+        e = max(min(e, 0.5), -0.5);              % clamp: one bad decision can't derail
+        e = -e;                                  % e_raw > 0 = late -> decrease mu
+        integ = integ + Ki*e;
+        mu    = mu + Kp*e + integ;
+        yprev = yk;
+    end
+    muf = muAll(nPre+1 : end);                   % align to payload symbols
+end
+
+%% NEW: Catmull-Rom cubic interpolation of z at fractional sample index t
+%  (scalar or vector). t is 1-based, clamped to valid range.
+
+function y = strobeAt(z, t)
+    t  = t(:);
+    n  = floor(t);  fr = t - n;
+    n  = min(max(n, 2), numel(z) - 2);
+    y  = z(n-1) .* (-0.5*fr + fr.^2 - 0.5*fr.^3) ...
+       + z(n)   .* ( 1    - 2.5*fr.^2 + 1.5*fr.^3) ...
+       + z(n+1) .* ( 0.5*fr + 2.0*fr.^2 - 1.5*fr.^3) ...
+       + z(n+2) .* (-0.5*fr.^2 + 0.5*fr.^3);
+end
+
 %% One demod pass: blind gain from preamble -> decimate at symbol centers -> QAM
 
-function [g, y, nSym, sym] = demodPass(z, i0, b, off, sps, span, M)
+% function [g, y, nSym, sym] = demodPass(z, i0, b, off, sps, span, M)
+%     g   = estimateGain(z, i0, b, sps, span);
+%     [y, nSym] = decimateEqualize(z, off, sps, g);
+%     sym = demodQAM(y, M);
+% end
+function [g, y, nSym, sym] = demodPass(z, i0, b, off, sps, span, M, muf)   % <- + muf
     g   = estimateGain(z, i0, b, sps, span);
-    [y, nSym] = decimateEqualize(z, off, sps, g);
+    [y, nSym] = decimateEqualize(z, off, sps, g, muf);                      % <- + muf
     sym = demodQAM(y, M);
 end
 
@@ -278,9 +355,13 @@ end
 
 %% Decimate at symbol centers and equalize by the estimated gain
 
-function [y, nSym] = decimateEqualize(z, off, sps, g)
-    nSym = floor((numel(z) - off + 1) / sps);
-    y    = z(off + (0:nSym-1)*sps) / g;
+function [y, nSym] = decimateEqualize(z, off, sps, g, muf)
+    % OLD: fixed grid, assumes perfect timing / matched clocks
+    % nSym = floor((numel(z) - off + 1) / sps);
+    % y    = z(off + (0:nSym-1)*sps) / g;
+    nSym = numel(muf);
+    t    = off + (0:nSym-1)'*sps + muf(:);        % tracked symbol centers
+    y    = strobeAt(z, t) / g;
 end
 
 %% 16-QAM demod (UnitAveragePower must mirror tx's padMQAM grid scale)
