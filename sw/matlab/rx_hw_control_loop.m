@@ -11,7 +11,7 @@
 %   rx_hw_control_loop('M', 4, 'maxFrames', 100, 'debug', true)   % QPSK
 % (options are classic 'Name',value pairs, parsed manually - arguments-block
 %  name matching does not apply to pairs typed at the command window)
-% M and the frame must match the TX host's exactly: both sides build the frame
+% M and nBarkerRep (and the frame) must match the TX host's exactly: both sides build the frame
 % locally via tx(src(), ...) - same repo, same source call (src() or src_text()),
 % same M (both banners print it at startup). A mismatch shows up as NO SYNC or a
 % truncated capture, because SamplesPerFrame comes from the local frame length.
@@ -38,12 +38,13 @@ function rx_hw_control_loop(varargin)
         'CenterFrequency', 0, ...                % Hz - baseband; MUST match the TX USRP
         'MasterClockRate', 100e6, ...            % Hz, N210 max over GbE
         'M',               16, ...                % QAM order: 16, or 4 (QPSK) for robustness
+        'nBarkerRep',      2, ...                 % Barker-13 preamble repeats (EVEN); MUST match the TX host
         'maxFrames',       inf, ...              % inf = loop until Ctrl+C
         'debug',           true), varargin);
 
     %% Reference frame: run the tx pipeline locally (no hardware) to size the
     %% capture and to get the sync parameters (sps/beta/span) + padMsg.
-    [wtxRef, txState] = tx(src(), 5e6, p.M, false);
+    [wtxRef, txState] = tx(src(), 5e6, p.M, false, 2e6, 0.05, p.nBarkerRep);   % pilotFreq/pilotAmp = tx defaults
     frameLen = numel(wtxRef);
     decim = round(p.MasterClockRate / txState.fs);    % host rate = MCR/decim = txState.fs
     refBits = src();  refBits = refBits(:);
@@ -68,7 +69,7 @@ function rx_hw_control_loop(varargin)
     % k = 1;
     while k < p.maxFrames
         ys = double(step(rxObj)) / 2^15;   % int16 full scale is 2^15
-        [zs, rxState] = rx(ys, p.debug, txState.M, txState.sps, txState.beta, txState.span, txState.fs, txState.pilotFreq);
+        [zs, rxState] = rx(ys, p.debug, txState.M, txState.sps, txState.beta, txState.span, txState.fs, txState.pilotFreq, txState.nBarkerRep);
         
         k = k + 1;
         %%%

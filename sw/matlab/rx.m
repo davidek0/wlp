@@ -1,5 +1,5 @@
 %% D.E.
-function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq)
+function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq, nBarkerRep)
     arguments
         ys;
         debug = false;                                     % true -> console logs + graphs
@@ -10,13 +10,15 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq)
         % fs   = 10e6;                                       % host sample rate (Hz); sets the Hz scale of freqOffset
         fs = 5e6;
         pilotFreq = 2e6;    % Hz - tx pilot tone (must match tx); 0 = off, use Barker coarse
+        nBarkerRep = 2;    % Barker-13 repeats (EVEN); must match tx's preamble
     end
 
     %% Preamble + matched-filter construction (mirrors tx's rccUpsample)
-    % Barker-13 x2 chips, shaped by the same RRC pulse the payload rides on,
-    % so the sync correlator sees the preamble as actually transmitted.
-    % p1/p2 are the two shaped 13-chip halves (sync combines them noncoherently).
-    barkerCode = comm.BarkerCode(Length=13, SamplesPerFrame=13*2);
+    % Barker-13 x nBarkerRep chips, shaped by the same RRC pulse the payload
+    % rides on, so the sync correlator sees the preamble as actually
+    % transmitted. p1/p2 are the two shaped halves (sync combines them
+    % noncoherently).
+    barkerCode = comm.BarkerCode(Length=13, SamplesPerFrame=13*nBarkerRep);
     [b, p, h, p1, p2] = preamble(barkerCode, sps, beta, span); % Note: b is unchanged in preamble fnc (just sent back to us).
     nP = numel(b);
     k  = log2(M);
@@ -31,20 +33,20 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq)
     % [bhp, ahp] = butter(2, 2*1000/fs, 'high'); 
     % ys = filtfilt(bhp, ahp, ys);
 
-    %% 0) Pilot pre-derotation for SYNC ONLY: the noncoherent Barker sync
-    %%    tolerates |CFO| < fs/(2*13*sps) (~19 kHz at fs=5 MHz, sps=10); beyond
-    %%    that its score collapses below tau and the frame is lost, even though
-    %%    the pilot measures the offset fine. Hunt the tone and derotate a COPY
-    %%    so frameSync sees a CFO-free signal (the pilot hunt itself is
-    %%    unambiguous up to ~MHz). The main path below still uses raw ys, so
-    %%    cfoCoarse applies the pilot offset exactly once.
+    %% 0) Pilot pre-derotation (MAIN path): hunt the tone and remove the coarse
+    %%    CFO BEFORE the matched filter. Order matters: the RRC matched filter
+    %%    is narrowband (+-375 kHz), so a large CFO (e.g. 1.5 MHz at fs=5 MHz)
+    %%    shifts the whole signal into the filter stopband and z ~ 0 - the
+    %%    frame is unrecoverable after the MF. Derotating first also makes
+    %%    frameSync CFO-immune (the noncoherent Barker sync alone only tolerates
+    %%    |CFO| < fs/(13*nBarkerRep*sps) ~ 19 kHz at sps=10, nBarkerRep=2). The pilot hunt is
+    %%    unambiguous up to |CFO| < fs/2 = 2.5 MHz at fs = 5 MHz.
     fPilot = 0;
-    ysSync = ys;
     if pilotFreq ~= 0
         fPilot = cfoPilot(ys, pilotFreq, fs);
-        ysSync = derotatePerSample(ys, fPilot, fs);
+        ys = derotatePerSample(ys, fPilot, fs);
         if debug
-            fprintf('rx pilot: %+.1f Hz - sync runs on derotated copy\n', fPilot);
+            fprintf('rx pilot: %+.1f Hz - derotated before sync/MF\n', fPilot);
         end
     end
 
@@ -73,7 +75,7 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq)
             'syncThresh', tau, 'decoded', []);
         return;
     end
-    [i0, score, hit, syn] = frameSync(ysSync, p, p1, p2, tau);
+    [i0, score, hit, syn] = frameSync(ys, p, p1, p2, tau);
     if debug && hit
         fprintf('rx sync: i0=%d, score=%.3f (thresh=%.2f)\n', i0, score(i0), tau);
     end
@@ -109,13 +111,15 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq)
         fprintf('rx timing: mu0=%+.2f, muEnd=%+.2f samples\n', muf(1), muf(end));
     end
 
-    %% 3) Coarse CFO. Preferred: the pilot tone is the tallest peak in the
-    %%    positive half of the PSD; offset = fMeas - pilotFreq. Fallback:
-    %%    the Barker-halves estimate. Both are polished by the EVM grid.
+    %% 3) Coarse CFO residual refinement. The pilot estimate was already applied
+    %%    to ys in step 0; the EVM grid polishes the residual (~1 FFT bin).
+    %%    Fallback (no pilot): the Barker-halves estimate. Both via cfoCoarse.
     if pilotFreq ~= 0
-        % seed from the pilot hunt in step 0; the EVM grid in cfoCoarse
-        % polishes it to ~15 Hz before any demod.
-        [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs, muf, fPilot);
+        % ys was already derotated by the pilot estimate in step 0, so refine
+        % the residual (pilot bin error, < fs/N ~ 2 kHz) around 0 on the EVM
+        % grid; report the total offset.
+        [fRes, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs, muf, 0);
+        fHz = fPilot + fRes;
     else
         % [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs);
         [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs, muf);   % + muf
@@ -267,15 +271,15 @@ function z = matchedFilter(ys, h)
     z = conv(ys, flip(conj(h)));
 end
 
-%% Coarse CFO (integer Hz) + per-sample derotation. The 26-chip preamble is two
-%  identical 13-chip Barker halves nRep*sps samples apart, so the phase between
+%% Coarse CFO (integer Hz) + per-sample derotation. The preamble is two
+%  identical halves (nRep chips each) nRep*sps samples apart, so the phase between
 %  the two coherently correlated halves is 2*pi*f*nRep*sps (unambiguous for
 %  |f| < 1/(2*nRep*sps) cycles/sample). That estimate is noisy (~hundreds of Hz
 %  at 20 dB), so refine on an integer-Hz grid around it, scored by EVM of the
 %  first nScore payload symbols, then derotate the whole frame per sample.
 
 function [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs, muf, f0in)    % +muf, optional f0in
-    nRep   = numel(b) / 2;                                  % 13 % TODO: remove hardcoded 2 so we can send more repeated frames if we want.
+    nRep   = numel(b) / 2;                                  % chips per half (13*nBarkerRep/2)
     pre    = z(i0 + span*sps + (0:2*nRep-1)*sps);           % MF'd preamble chips; Why (i0 + span*sps)(2*nrep-1)*sps
     if nargin >= 10 && ~isempty(f0in)
         f0 = round(f0in);                                  % seed from the pilot tone
@@ -304,21 +308,24 @@ function [fHz, z] = cfoCoarse(z, i0, b, off, sps, span, M, fs, muf, f0in)    % +
 end
 
 %% Pilot-tone coarse CFO (Hz). TX adds a tone at pilotFreq, outside the signal
-%  band, so it is the tallest peak in the normalized PSD of the capture (0 dB
-%  after normalization). Just take the max over the positive-frequency half,
-%  with a margin from DC that clears the signal band (+-375 kHz) and LO
-%  leakage. Bin spacing is fs/N (~2 kHz on a short frame); the EVM grid in
-%  cfoCoarse polishes the integer-Hz result.
+%  band, so it is the tallest narrowband peak in the PSD of the capture. Just
+%  take the max over BOTH frequency halves past a DC margin (the signal band
+%  is +-375 kHz, LO leakage sits at DC) - a large CFO aliases the tone across
+%  Nyquist (pilot 2 MHz + CFO 1.5 MHz = 3.5 MHz -> -1.5 MHz at fs = 5 MHz), so
+%  a positive-half-only search misses it. Wrap the result into (-fs/2, fs/2]:
+%  the estimate is then correct mod fs, i.e. unambiguous for |CFO| < fs/2
+%  (2.5 MHz at fs = 5 MHz - a 1.5 MHz offset IS recoverable). Bin spacing is
+%  fs/N (~2 kHz on a short frame); the EVM grid in cfoCoarse polishes it.
 
 function fHz = cfoPilot(ys, pilotFreq, fs, margin)
-    if nargin < 4, margin = 500e3; end   % ignore everything below +margin
+    if nargin < 4, margin = 450e3; end   % ignore |f| < margin
     N   = numel(ys);
     Y   = fftshift(fft(ys));
     f   = ((0:N-1)' - floor(N/2)) * fs / N;      % bin frequencies after fftshift
-    pos = find(f > margin);                      % positive half, past the margin
-    [~, pk] = max(abs(Y(pos)));
-    fMeas  = f(pos(pk));
-    fHz    = round(fMeas - pilotFreq);
+    far = find(abs(f) > margin);                % both halves, past the margin
+    [~, pk] = max(abs(Y(far)));
+    fMeas  = f(far(pk));
+    fHz    = round(mod(fMeas - pilotFreq + fs/2, fs) - fs/2);   % wrap to +-fs/2
 end
 
 %% Per-sample fine phase derotation: remove fHz via a ramp across the frame.

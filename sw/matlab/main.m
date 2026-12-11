@@ -9,8 +9,9 @@
 %
 % tx() adds a pilot tone at txState.pilotFreq (default 2 MHz, outside the
 % +-375 kHz signal band; pass 0 as tx's 5th arg and 0 as rx's 8th to disable).
-% rx() finds it as the max of the positive half of the PSD and uses it to seed
-% the coarse CFO; the fine stage cleans up the residual.
+% rx() finds it as the max of the PSD over both halves past a DC margin, derotates
+% the capture before sync + matched filter (CFO-immune up to fs/2), and the
+% fine stage cleans up the residual.
 %
 % Flow: src generates bits -> tx (Hamming(15,11) -> M-QAM -> Barker-13x2 preamble
 % -> RRC pulse shaping -> pilot tone) -> ch.m synthetic Rician + AWGN channel
@@ -19,6 +20,8 @@
 
 %% Modulation: M-QAM order, 16 for throughput, 4 (QPSK) for robustness
 M = 16;
+%% Preamble: Barker-13 x nBarkerRep (EVEN, default 2); rx() gets it via txState
+nBarkerRep = 2;
 
 %% Gen syms
 % From src.m, run src()
@@ -26,7 +29,7 @@ sourceData = src();
 
 
 %% Encode symbols and transmit through the channel
-[txSignal, txState] = tx(sourceData, 5e6, M, true);
+[txSignal, txState] = tx(sourceData, 5e6, M, true, 2e6, 0.05, nBarkerRep);   % pilotFreq/pilotAmp = tx defaults
 
 
 %% Propagate through (synthetic) channel
@@ -35,7 +38,7 @@ channelState.pathGains = pathGains;
 
 
 %% Clock recovery, downsampling, rx stuff
-[rxSymbols, rxState] = rx(rxSignal, true, txState.M, txState.sps, txState.beta, txState.span, txState.fs, txState.pilotFreq);
+[rxSymbols, rxState] = rx(rxSignal, true, txState.M, txState.sps, txState.beta, txState.span, txState.fs, txState.pilotFreq, txState.nBarkerRep);
 decodedData = rxState.decoded;
 
 %% Viz
