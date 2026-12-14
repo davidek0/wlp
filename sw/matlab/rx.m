@@ -11,7 +11,7 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq, nBarke
         fs = 5e6;
         pilotFreq = 1e6;    % Hz - tx pilot tone (must match tx); 0 = off, use Barker coarse
         nBarkerRep = 2;    % Barker-13 repeats (EVEN); must match tx's preamble
-        tau = 0.26;
+        tau = 0.11;
     end
 
     %% Preamble + matched-filter construction (mirrors tx's rccUpsample)

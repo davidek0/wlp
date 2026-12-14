@@ -42,7 +42,7 @@ function rx_hw_control_loop(varargin)
         'maxFrames',       inf, ...              % inf = loop until Ctrl+C
         'debug',           true), varargin);
 
-    tau = 0.26;
+    tau = 0.11;
 
     %% Reference frame: run the tx pipeline locally (no hardware) to size the
     %% capture and to get the sync parameters (sps/beta/span) + padMsg.

@@ -46,7 +46,7 @@
 
 function tx_hw_control_loop(varargin)
     p = nvPairs(struct( ...
-        'IPAddress',       '192.168.10.12', ...   % TX USRP
+        'IPAddress',       '192.168.10.14', ...   % TX USRP
         'CenterFrequency', 1e6, ...                % Hz - baseband; MUST match the RX USRP
         'MasterClockRate', 100e6, ...            % Hz, N210 max over GbE
         'M',               16, ...                % QAM order: 16, or 4 (QPSK) for robustness
@@ -55,7 +55,7 @@ function tx_hw_control_loop(varargin)
         'maxFrames',       inf, ...              % inf = loop until Ctrl+C
         'debug',           true), varargin);
 
-    tau = 0.26;
+    tau = 0.11;
     %% Build the baseband frame: src -> Hamming(15,11) -> M-QAM -> Barker -> RRC
     [wtx, txState] = tx(src(), 5e6, p.M, p.debug, 1e6, 0.02, p.nBarkerRep);   % pilotFreq/pilotAmp = tx defaults
     wtx = wtx(:);
