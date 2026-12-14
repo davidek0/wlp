@@ -17,6 +17,7 @@
 % -> rx (frame sync -> matched filter -> Gardner timing -> coarse CFO -> demod ->
 % fine CFO -> Hamming decode) -> viz dashboard.
 
+tau = 0.26;
 %% Modulation: M-QAM order, 16 for throughput, 4 (QPSK) for robustness
 M = 16;
 %% Preamble: Barker-13 x nBarkerRep (EVEN, default 2); rx() gets it via txState
