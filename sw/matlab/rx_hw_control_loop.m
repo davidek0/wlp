@@ -42,6 +42,8 @@ function rx_hw_control_loop(varargin)
         'maxFrames',       inf, ...              % inf = loop until Ctrl+C
         'debug',           true), varargin);
 
+    tau = 0.26;
+
     %% Reference frame: run the tx pipeline locally (no hardware) to size the
     %% capture and to get the sync parameters (sps/beta/span) + padMsg.
     [wtxRef, txState] = tx(src(), 5e6, p.M, false, 1e6, 0.02, p.nBarkerRep);   % pilotFreq/pilotAmp = tx defaults
@@ -67,9 +69,10 @@ function rx_hw_control_loop(varargin)
     %% Listen loop: one step() call captures exactly one frame
     k = 0;
     % k = 1;
+    topScores = zeros(p.maxFrames);
     while k < p.maxFrames
         ys = double(step(rxObj)) / 2^15;   % int16 full scale is 2^15
-        [zs, rxState] = rx(ys, p.debug, txState.M, txState.sps, txState.beta, txState.span, txState.fs, txState.pilotFreq, txState.nBarkerRep);
+        [zs, rxState] = rx(ys, p.debug, txState.M, txState.sps, txState.beta, txState.span, txState.fs, txState.pilotFreq, txState.nBarkerRep, tau);
         
         k = k + 1;
         %%%
@@ -84,6 +87,7 @@ function rx_hw_control_loop(varargin)
         if ~rxState.frameFound
             fprintf('rx loop: frame %d, NO SYNC (score %.3f < %.2f, %d samples)\n', ...
                 k, rxState.syncScore, rxState.syncThresh, numel(ys));
+            topScores(k) = rxState.syncScore;
             continue;
         end
         zs = zs(:);
@@ -96,6 +100,8 @@ function rx_hw_control_loop(varargin)
             k, rxState.frameStart, rxState.freqOffset, numel(zs), ber);
     end
     fprintf('rx loop: done, %d frames received\n', k);
+    sortedScores = sort(topScores, 'descend');
+    fprintf('top scores: %s\n', strjoin(num2str(sortedScores), ' '));   
 end
 
 % Fold classic 'Name',value pairs into a defaults struct (field names matched

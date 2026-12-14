@@ -55,6 +55,7 @@ function tx_hw_control_loop(varargin)
         'maxFrames',       inf, ...              % inf = loop until Ctrl+C
         'debug',           true), varargin);
 
+    tau = 0.26;
     %% Build the baseband frame: src -> Hamming(15,11) -> M-QAM -> Barker -> RRC
     [wtx, txState] = tx(src(), 5e6, p.M, p.debug, 1e6, 0.02, p.nBarkerRep);   % pilotFreq/pilotAmp = tx defaults
     wtx = wtx(:);
@@ -87,7 +88,7 @@ function tx_hw_control_loop(varargin)
         %% RX pipeline with no radio. If this does not sync and decode, the
         %% fault is in the frame, not the link.
         refBits = src();  refBits = refBits(:);
-        [~, r] = rx(wtx, false, txState.M, txState.sps, txState.beta, txState.span, txState.fs, txState.pilotFreq, txState.nBarkerRep);
+        [~, r] = rx(wtx, false, txState.M, txState.sps, txState.beta, txState.span, txState.fs, txState.pilotFreq, txState.nBarkerRep, tau);
         if r.frameFound
             z = r.decoded;
             if txState.padMsg > 0

@@ -1,5 +1,5 @@
 %% D.E.
-function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq, nBarkerRep)
+function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq, nBarkerRep, tau)
     arguments
         ys;
         debug = false;                                     % true -> console logs + graphs
@@ -11,6 +11,7 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq, nBarke
         fs = 5e6;
         pilotFreq = 1e6;    % Hz - tx pilot tone (must match tx); 0 = off, use Barker coarse
         nBarkerRep = 2;    % Barker-13 repeats (EVEN); must match tx's preamble
+        tau = 0.26;
     end
 
     %% Preamble + matched-filter construction (mirrors tx's rccUpsample)
@@ -62,12 +63,12 @@ function [zs, rxState] = rx(ys, debug, M, sps, beta, span, fs, pilotFreq, nBarke
     %    window clears tau, there is no preamble worth decoding - NO SYNC is
     %    a real outcome and the best score reports how far off the link is.
     Lp = numel(p);
-    tau = 0.64;   % calibrated on the real frame: worst false (payload-only
+    % tau = 0.64;   % calibrated on the real frame: worst false (payload-only
                   % capture, any SNR) 0.594; true preamble >= 0.669 even at
                   % 44 kHz CFO; pure noise 0.25. Above ~48 kHz CFO the coarse
                   % CFO estimate wraps (half-spacing ambiguity) anyway.
     % tau = 0.3; % QPSK over air 20 cm
-    tau = 0.26;
+    % tau = 0.26;
     if numel(ys) < Lp
         if debug
             fprintf('rx sync: frame too short (%d < %d samples), no sync\n', numel(ys), Lp);
